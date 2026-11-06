@@ -1510,7 +1510,8 @@ QString Converter::styleFor(const AffNode& n, int fillSlot, int strokeSlot){
                  : QStringLiteral(" stroke=\"%1\"").arg(colHex(stroke.col));
             if(stroke.kind == Paint::Solid && stroke.col.alphaF() < 0.999)
                 out += QStringLiteral(" stroke-opacity=\"%1\"").arg(fnum(stroke.col.alphaF()));
-            out += QStringLiteral(" stroke-width=\"%1\"").arg(fnum(w)) + pressure;
+            // Weights are page units, untouched by the object's Xfrm, which is what non-scaling-stroke says.
+            out += QStringLiteral(" stroke-width=\"%1\" vector-effect=\"non-scaling-stroke\"").arg(fnum(w)) + pressure;
             // LSty.Data is the authority on cap, join and dash. CnCp/CnJn are only consulted without it.
             const AffField* cp = fieldOf(n, TG('C','n','C','p'));
             const AffField* cj = fieldOf(n, TG('C','n','J','n'));
@@ -1848,7 +1849,7 @@ void Converter::emitPainted(const AffNode& n, const QString& element){
 
     // Outline effect: behind the object, so only its outer half shows.
     if(fx.outline)
-        overlay(QStringLiteral(" fill=\"none\" stroke=\"%1\" stroke-width=\"%2\" stroke-opacity=\"%3\"").arg(fx.olC.name(QColor::HexRgb), fnum(2.0 * fx.olR), fnum(fx.olC.alphaF())));
+        overlay(QStringLiteral(" fill=\"none\" stroke=\"%1\" stroke-width=\"%2\" vector-effect=\"non-scaling-stroke\" stroke-opacity=\"%3\"").arg(fx.olC.name(QColor::HexRgb), fnum(2.0 * fx.olR), fnum(fx.olC.alphaF())));
 
     const qsizetype at = m_body.size();
     emitPaintStack(n, element);

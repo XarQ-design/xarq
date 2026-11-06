@@ -5046,6 +5046,37 @@ int runSelfTest() {
       check(!sh.isEmpty(), "viewBox-only svg parses"); { QRectF bb=sh[0].transform.mapRect(sh[0].localBounds()); check(qAbs(bb.x()-10)<0.5 && qAbs(bb.width()-20)<0.5, "viewBox with NO width/height → no scaling (content stays at viewBox coords)"); } }
     { QVector<Shape> sh = parseSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"5\" y=\"5\" width=\"30\" height=\"30\"/></svg>");
       check(!sh.isEmpty(), "no-viewBox svg parses"); { QRectF bb=sh[0].transform.mapRect(sh[0].localBounds()); check(qAbs(bb.x()-5)<0.5 && qAbs(bb.width()-30)<0.5, "no viewBox at all → identity (unchanged behaviour)"); } }
+    std::printf("[svg] stroke-width follows the viewBox and transforms\n");
+    // The renderer strokes a shape's transformed outline with a document-unit pen, so the importer must carry
+    // stroke-width (given in user units) through everything that ends up in Shape::transform.
+    { QVector<Shape> sh = svgLeaves(parseSvg("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"481.92pt\" height=\"737.04pt\" viewBox=\"0 0 481.92 737.04\">"
+          "<rect transform=\"translate(100,100)\" fill=\"#fff\" stroke=\"#000\" stroke-width=\"2\" width=\"200\" height=\"200\"/></svg>"));
+      check(sh.size()==1 && qAbs(sh[0].stroke.width-2.0*96/72)<1e-6, "pt-sized viewport: a 2-unit stroke is 2.667 px, like browsers draw it"); }
+    { QVector<Shape> sh = svgLeaves(parseSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"><g transform=\"scale(3)\"><g transform=\"scale(2)\">"
+          "<rect stroke=\"#000\" stroke-width=\"1\" stroke-dasharray=\"4 2\" width=\"10\" height=\"10\"/></g></g>"
+          "<rect transform=\"scale(4,1)\" stroke=\"#000\" stroke-width=\"1\" width=\"10\" height=\"10\"/>"
+          "<g transform=\"scale(3)\"><rect stroke=\"#000\" stroke-width=\"1.5\" vector-effect=\"non-scaling-stroke\" width=\"10\" height=\"10\"/></g></svg>"));
+      check(sh.size()==3, "three stroked rects parse");
+      if(sh.size()==3){
+          check(qAbs(sh[0].stroke.width-6.0)<1e-6, "nested <g> scales multiply into the stroke width (1 × 3 × 2 = 6)");
+          check(sh[0].stroke.dashes.size()==2 && qAbs(sh[0].stroke.dashes[0]*sh[0].stroke.width-24.0)<1e-6, "dash lengths scale with the stroke (4 units → 24 doc units)");
+          check(qAbs(sh[1].stroke.width-2.0)<1e-6, "non-uniform scale(4,1) uses the geometric mean (√4 = 2)");
+          check(qAbs(sh[2].stroke.width-1.5)<1e-6, "vector-effect: non-scaling-stroke keeps the width unscaled"); } }
+    { QVector<Shape> sh = svgLeaves(parseSvg("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">"
+          "<defs><rect id=\"r\" stroke=\"#000\" stroke-width=\"1.5\" width=\"10\" height=\"10\"/></defs>"
+          "<use xlink:href=\"#r\" transform=\"scale(2)\"/><text x=\"0\" y=\"20\" transform=\"scale(2)\" stroke=\"#000\" stroke-width=\"0.5\">A</text></svg>"));
+      const Shape* clone=nullptr; const Shape* txt=nullptr;
+      for(const Shape& s : sh){ if(s.type==ShapeType::Rect) clone=&s; else if(s.type==ShapeType::Text) txt=&s; }
+      check(sh.size()==2 && clone && txt, "<use> clone and text parse");
+      if(clone && txt){
+          check(qAbs(clone->stroke.width-3.0)<1e-6, "<use transform=scale(2)> doubles the cloned stroke");
+          check(qAbs(txt->stroke.width-1.0)<1e-6, "text stroke scales with the text's transform"); } }
+    { Shape r; r.type=ShapeType::Rect; r.rect=QRectF(0,0,10,10); r.transform=QTransform::fromScale(3,3); r.fill.type=FillType::None;
+      r.stroke.enabled=true; r.stroke.width=6; r.stroke.dashes={2,1};
+      const QByteArray svg = writeSvg({r}, QRectF(0,0,100,100));
+      check(svg.contains("stroke-width=\"2\"") && svg.contains("stroke-dasharray=\"4,2\""), "export writes stroke-width in the element's own units (6 ÷ scale 3)");
+      QVector<Shape> back = svgLeaves(parseSvg(svg));
+      check(back.size()==1 && qAbs(back[0].stroke.width-6.0)<1e-6, "a scaled shape's stroke survives an SVG export → import round trip"); }
     std::printf("[svg] length units + external/local images\n");
     { QVector<Shape> sh = parseSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"0\" y=\"0\" width=\"1in\" height=\"72pt\"/></svg>");
       check(!sh.isEmpty() && qAbs(sh[0].rect.width()-96)<1 && qAbs(sh[0].rect.height()-96)<1, "CSS length units: 1in and 72pt both resolve to 96px"); }

@@ -92,14 +92,19 @@ QString fillAttr(const Fill& f, QString& defs, int& gid) {
     return solid(f.representativeColor());
 }
 
-QString strokeAttr(const Stroke& s) {
+// `t` is the transform the element is written under. Stroke::width is in the units the shape is painted in
+// (the renderer doesn't put the shape's own transform on the pen), but SVG scales stroke-width by the
+// element's transform, so it is written divided by that scale.
+QString strokeAttr(const Stroke& s, const QTransform& t = QTransform()) {
     if (!s.enabled) return QString();
-    QString a = " stroke=\""+col(s.color)+"\" stroke-width=\""+n(qMax(0.0,s.width))+"\"";   // SVG forbids negative width
+    const double sc = std::sqrt(std::abs(t.determinant()));
+    const double w = qMax(0.0, s.width) / (sc > 1e-9 ? sc : 1.0);
+    QString a = " stroke=\""+col(s.color)+"\" stroke-width=\""+n(w)+"\"";   // SVG forbids negative width
     const double so = (1.0-qBound(0.0,s.transp,1.0))*s.color.alphaF();
     if (so < 1.0) a += " stroke-opacity=\""+n(qBound(0.0,so,1.0))+"\"";
     if (s.cap  != Qt::FlatCap)  a += " stroke-linecap=\""+QString(s.cap==Qt::RoundCap?"round":"square")+"\"";
     if (s.join != Qt::MiterJoin) a += " stroke-linejoin=\""+QString(s.join==Qt::RoundJoin?"round":"bevel")+"\"";
-    if (!s.dashes.isEmpty()) { QStringList d; for (qreal v : s.dashes) d << n(qMax(0.0, v*s.width));   // pen-width units, clamped >=0
+    if (!s.dashes.isEmpty()) { QStringList d; for (qreal v : s.dashes) d << n(qMax(0.0, v*w));   // pen-width units, clamped >=0
         a += " stroke-dasharray=\""+d.join(",")+"\""; }
     return a;
 }
@@ -179,7 +184,7 @@ QByteArray writeSvg(const QVector<Shape>& shapes, QRectF vb) {
             return;
         }
 
-        const QString fa = fillAttr(s.fill, defs, gid), sa = strokeAttr(s.stroke), op = opacityAttr(s)+effectFilter(s,defs,fid), tr = xf(s.transform);
+        const QString fa = fillAttr(s.fill, defs, gid), sa = strokeAttr(s.stroke, s.transform), op = opacityAttr(s)+effectFilter(s,defs,fid), tr = xf(s.transform);
 
         if (s.type == ShapeType::Rect) {
             body += ind+"<rect x=\""+n(s.rect.x())+"\" y=\""+n(s.rect.y())+"\" width=\""+n(s.rect.width())

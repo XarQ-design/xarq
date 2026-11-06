@@ -8,11 +8,9 @@
 #include "svgimport.h"
 #include <QHash>
 #include <QImage>
-#include <QRegularExpression>
 #include <QXmlStreamReader>
 #include <cmath>
 #include <cstring>
-#include <functional>
 #include <memory>
 
 namespace xara {
@@ -298,15 +296,6 @@ Item readLayer(QXmlStreamReader& r, const Ctx& c, int depth){
         // The SVG spans the canvas, in points; the parser's own units for that span give the scale to pixels.
         const QSizeF vp = svgViewportSize(svg);
         const double sc = vp.width() > 0 ? c.W / vp.width() : 1.0;
-        // The parser maps the viewBox onto the page through each shape's transform, which line widths don't
-        // follow; they're widened by that mapping here (the group's own scale does reach them).
-        const QRegularExpressionMatch vb = QRegularExpression(QStringLiteral("viewBox=\"\\s*[-\\d.]+[ ,]+[-\\d.]+[ ,]+([\\d.]+)")).match(QString::fromUtf8(svg.left(4096)));
-        const double vbw = vb.hasMatch() ? vb.captured(1).toDouble() : 0.0;
-        if(vbw > 0 && vp.width() > 0 && qAbs(vp.width() / vbw - 1.0) > 1e-6){
-            const double k = vp.width() / vbw;
-            std::function<void(QVector<Shape>&)> widen = [&](QVector<Shape>& v){ for(Shape& sh : v){ sh.stroke.width *= k; widen(sh.children); } };
-            widen(shapes);
-        }
         s.type = ShapeType::Group; s.name = name; s.children = shapes;
         s.transform = QTransform::fromScale(sc, sc) * QTransform::fromTranslate(ox, oy);
         if(c.st && !c.resolving) ++c.st->vectorLayers;

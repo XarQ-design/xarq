@@ -55,6 +55,11 @@ QTransform parseTransform(const QString& str) {
     return t;
 }
 
+// How much a transform scales lengths (the geometric mean of its two axis scales). The renderer strokes a
+// shape's transformed outline with a document-unit pen, so a stroke-width given in the element's user space
+// is carried into document units by this.
+double lengthScale(const QTransform& t) { return std::sqrt(std::abs(t.determinant())); }
+
 // ---- colour ("none" / #hex / named / rgb(...)) ----
 bool parseColor(QString s, QColor& out) {   // false => "none"/invalid (no paint)
     s = s.trimmed();
@@ -137,6 +142,7 @@ struct Ctx { QTransform xf; QColor fill=Qt::black; bool fillOn=true; QColor stro
     Qt::PenCapStyle  cap  = Qt::FlatCap;
     Qt::PenJoinStyle join = Qt::RoundJoin;
     QVector<qreal>   dashes;
+    bool nonScalingStroke = false;   // vector-effect: the width is already in document units. Per-element: never inherited.
     Qt::FillRule fillRule = Qt::WindingFill;   // SVG's default is nonzero, not even-odd
     QString label;   // inkscape:label / data-name, inherited so a named LAYER names the drawable inside it
     // 'opacity' is per-element and MULTIPLIES down the tree, but within one element the cascade
@@ -154,6 +160,10 @@ struct Ctx { QTransform xf; QColor fill=Qt::black; bool fillOn=true; QColor stro
     QString clipId; QTransform clipCTM;   // clip-path="url(#id)" active on/inherited by this element; clipCTM = its user-space ref frame
     QString filterId;   // filter="url(#id)" — a pure feGaussianBlur filter → Shape::blur (whole-object soft focus)
     QPainter::CompositionMode blend = QPainter::CompositionMode_SourceOver; };   // CSS mix-blend-mode → Shape::blend
+
+// Document units per user unit for this element's stroke-width (its transforms, every ancestor's and the
+// viewBox all end up in Shape::transform, which the renderer doesn't apply to the pen).
+double strokeScale(const Ctx& c) { return c.nonScalingStroke ? 1.0 : lengthScale(c.xf); }
 
 // Decode an <image> href: only "data:image/*;base64,…" is supported (external URLs/paths are skipped in v1).
 // `srcOut` (optional) receives the ORIGINAL encoded file bytes so the writer can store them verbatim (no re-encode).
@@ -217,6 +227,7 @@ void applyDecl(Ctx& c, const QString& k, const QString& v) {
         else { QColor col; if(parseColor(v,col)){ c.fill=col; c.fillOn=true; c.fillUrl.clear(); } else { c.fillOn=false; c.fillUrl.clear(); } } }
     else if(k=="stroke"){ QColor col; if(!v.startsWith("url(") && parseColor(v,col)){ c.stroke=col; c.strokeOn=true; } else if(!v.startsWith("url(")) c.strokeOn=false; }
     else if(k=="stroke-width") c.strokeW=num(v);
+    else if(k=="vector-effect") c.nonScalingStroke = v.trimmed()=="non-scaling-stroke";
     else if(k=="opacity") c.elemOpacity = qBound(0.0, v.toDouble(), 1.0);      // assigned here; folded in after the cascade
     else if(k=="fill-opacity") c.fillOpacity = qBound(0.0, v.toDouble(), 1.0);
     else if(k=="stroke-opacity") c.strokeOpacity = qBound(0.0, v.toDouble(), 1.0);
@@ -250,7 +261,7 @@ void applyPresentation(Ctx& c, const QXmlStreamAttributes& a) {
     for (const QString& k : {QStringLiteral("fill"),QStringLiteral("stroke"),QStringLiteral("stroke-width"),
              QStringLiteral("opacity"),QStringLiteral("fill-opacity"),QStringLiteral("stroke-opacity"),
              QStringLiteral("stroke-linecap"),QStringLiteral("stroke-linejoin"),QStringLiteral("stroke-dasharray"),
-             QStringLiteral("fill-rule"),QStringLiteral("font-size"),
+             QStringLiteral("fill-rule"),QStringLiteral("vector-effect"),QStringLiteral("font-size"),
              QStringLiteral("font-family"),QStringLiteral("font-weight"),QStringLiteral("font-style"),QStringLiteral("text-anchor")})
         if (a.hasAttribute(k)) applyDecl(c, k, a.value(k).toString());
 }
@@ -333,11 +344,11 @@ void styleShape(Shape& s, const Ctx& c) {
                    if(c.fillOpacity < 0.999) s.fill.color.setAlphaF(s.fill.color.alphaF()*c.fillOpacity); }
     else s.fill.type=FillType::None;
     s.stroke.enabled=c.strokeOn;
-    if(c.strokeOn){ s.stroke.color=c.stroke; s.stroke.width=c.strokeW;
+    if(c.strokeOn){ s.stroke.color=c.stroke; s.stroke.width=c.strokeW*strokeScale(c);
                     s.stroke.cap=c.cap; s.stroke.join=c.join;
                     // SVG's dash lengths are USER UNITS; QPen multiplies its pattern by the pen width,
                     // so a 10-unit dash on a 10-wide stroke came out 10x too long. Convert here, where
-                    // the width is known.
+                    // the width is known. Both are user units, so the pattern scales with the width.
                     s.stroke.dashes.clear();
                     if(!c.dashes.isEmpty()){
                         const double w = qMax(1e-6, c.strokeW);
@@ -597,6 +608,7 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
             c.xqBitmapTiled = a.value("xarq:bitmap-tiled").toString() == QLatin1String("1");
             const double inheritedOpacity = c.opacity;   // the product of every ancestor's opacity
             c.elemOpacity = 1.0;                          // NOT inherited: each element starts at fully opaque
+            c.nonScalingStroke = false;
             applyPresentation(c, a);                   // cascade: presentation attrs < author CSS < inline style
             applyCss(c, cssRules, el, a);
             applyInlineStyle(c, a);
@@ -683,7 +695,7 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
                         const Run& rn=chunk[0];
                         Shape s; s.type=ShapeType::Text; s.text=rn.txt; s.font=rn.font; s.blend=rn.blend;
                         if(rn.fillOn){ s.fill.type=FillType::Solid; s.fill.color=rn.fill; } else s.fill.type=FillType::None;
-                        s.stroke.enabled=rn.strokeOn; if(rn.strokeOn){ s.stroke.color=rn.stroke; s.stroke.width=rn.strokeW; }
+                        s.stroke.enabled=rn.strokeOn; if(rn.strokeOn){ s.stroke.color=rn.stroke; s.stroke.width=rn.strokeW*strokeScale(c); }
                         s.opacity=qBound(0.0,rn.opacity,1.0);
                         s.transform = QTransform::fromTranslate(px, chunkY-QFontMetricsF(rn.font).ascent()) * c.xf;   // baseline at chunkY
                         s.name=c.label.isEmpty()?QStringLiteral("text"):c.label;
@@ -706,7 +718,7 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
                         s.font=chunk[0].font;                                   // base (uncovered chars fall back; here all are covered)
                         if(chunk[0].fillOn){ s.fill.type=FillType::Solid; s.fill.color=chunk[0].fill; } else s.fill.type=FillType::None;
                         s.stroke.enabled=chunk[0].strokeOn;                     // text stroke is uniform-per-line (not per-run in the model)
-                        if(chunk[0].strokeOn){ s.stroke.color=chunk[0].stroke; s.stroke.width=chunk[0].strokeW; }
+                        if(chunk[0].strokeOn){ s.stroke.color=chunk[0].stroke; s.stroke.width=chunk[0].strokeW*strokeScale(c); }
                         s.opacity=qBound(0.0,chunk[0].opacity,1.0);
                         s.transform = QTransform::fromTranslate(px, chunkY-maxAsc) * c.xf;   // shared baseline at chunkY
                         s.name=c.label.isEmpty()?QStringLiteral("text"):c.label;
@@ -883,8 +895,9 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
         const QTransform Einv = d.E.inverted();         // computed once; a singular parent CTM (e.g. scale(0)) yields identity → clone collapses harmlessly
         const QVector<Shape>& src = d.inDefs? defsBuf : out;
         QVector<Shape> clones;                          // snapshot BEFORE appending (out may reallocate; src aliases out)
+        const double k2 = lengthScale(Einv * U);        // stroke widths and blurs are doc units: follow the re-placement
         for (int k=d.start; k<d.end && k<src.size(); ++k) { Shape copy=src[k];
-            copy.transform = src[k].transform * Einv * U; clones.push_back(copy); }
+            copy.transform = src[k].transform * Einv * U; copy.stroke.width *= k2; copy.blur *= k2; clones.push_back(copy); }
         for (Shape& cs : clones) out.push_back(cs);
         for (const PendUse& pu : pend2) {               // nested <use> that lived inside this def's subtree (document-order range)
             if (useCalls>200000 || out.size()>200000) break;
