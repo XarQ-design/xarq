@@ -1064,6 +1064,7 @@ QJsonObject Shape::toJson() const {
     // stroke
     QJsonObject k; k["on"]=stroke.enabled; k["c"]=colJson(stroke.color); k["w"]=stroke.width; if(stroke.colorRef>=0) k["cRef"]=stroke.colorRef;
     k["cap"]=int(stroke.cap); k["join"]=int(stroke.join); if(stroke.transp>0) k["tr"]=stroke.transp;
+    if(stroke.behindFill) k["under"]=true;
     if(stroke.startArrow) k["sArr"]=stroke.startArrow; if(stroke.endArrow) k["eArr"]=stroke.endArrow;
     if(stroke.startArrowW!=1.0||stroke.startArrowH!=1.0){ k["sAW"]=stroke.startArrowW; k["sAH"]=stroke.startArrowH; }   // arrow size (gated: default 1×)
     if(stroke.endArrowW!=1.0||stroke.endArrowH!=1.0){ k["eAW"]=stroke.endArrowW; k["eAH"]=stroke.endArrowH; }
@@ -1230,7 +1231,7 @@ Shape Shape::fromJson(const QJsonObject& o) {
     auto k=o["stroke"].toObject();
     s.stroke.enabled=k["on"].toBool(true); s.stroke.color=colFrom(k["c"].toObject()); s.stroke.colorRef=k["cRef"].toInt(-1); s.stroke.width=k["w"].toDouble(1);
     s.stroke.cap=Qt::PenCapStyle(k["cap"].toInt(Qt::RoundCap)); s.stroke.join=Qt::PenJoinStyle(k["join"].toInt(Qt::RoundJoin));
-    s.stroke.transp=k["tr"].toDouble(0);
+    s.stroke.transp=k["tr"].toDouble(0); s.stroke.behindFill=k["under"].toBool(false);
     s.stroke.startArrow=k["sArr"].toInt(0); s.stroke.endArrow=k["eArr"].toInt(0);
     s.stroke.startArrowW=k["sAW"].toDouble(1.0); s.stroke.startArrowH=k["sAH"].toDouble(1.0);
     s.stroke.endArrowW=k["eAW"].toDouble(1.0); s.stroke.endArrowH=k["eAH"].toDouble(1.0);

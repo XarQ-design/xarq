@@ -97,6 +97,7 @@ struct Stroke {
     Qt::PenJoinStyle join = Qt::RoundJoin;
     QVector<qreal>   dashes;                  // empty = solid
     double  transp = 0.0;                     // stroke transparency 0..1 (0 = opaque)
+    bool    behindFill = false;               // drawn under the fill (SVG paint-order), so a closed shape shows its outer half
     int     startArrow = 0;                   // arrowhead at path start: 0=none, negative=stock id (-2..-9), positive=custom
     int     endArrow = 0;                     // arrowhead at path end (same id meaning)
     double  startArrowW = 1.0, startArrowH = 1.0;  // start-arrow scale (FIXED16 factors)

@@ -5077,6 +5077,31 @@ int runSelfTest() {
       check(svg.contains("stroke-width=\"2\"") && svg.contains("stroke-dasharray=\"4,2\""), "export writes stroke-width in the element's own units (6 ÷ scale 3)");
       QVector<Shape> back = svgLeaves(parseSvg(svg));
       check(back.size()==1 && qAbs(back[0].stroke.width-6.0)<1e-6, "a scaled shape's stroke survives an SVG export → import round trip"); }
+    std::printf("[svg] paint-order: the line under the fill\n");
+    { QVector<Shape> sh = svgLeaves(parseSvg("<svg xmlns=\"http://www.w3.org/2000/svg\">"
+          "<rect paint-order=\"stroke\" fill=\"red\" stroke=\"#000\" stroke-width=\"4\" width=\"10\" height=\"10\"/>"
+          "<rect style=\"paint-order:markers stroke fill\" fill=\"red\" stroke=\"#000\" width=\"10\" height=\"10\"/>"
+          "<rect paint-order=\"fill stroke\" fill=\"red\" stroke=\"#000\" width=\"10\" height=\"10\"/>"
+          "<rect paint-order=\"markers\" fill=\"red\" stroke=\"#000\" width=\"10\" height=\"10\"/>"
+          "<g paint-order=\"stroke\"><rect fill=\"red\" stroke=\"#000\" width=\"10\" height=\"10\"/></g></svg>"));
+      check(sh.size()==5, "five paint-order rects parse");
+      if(sh.size()==5){
+          check(sh[0].stroke.behindFill && sh[1].stroke.behindFill, "paint-order 'stroke' and 'markers stroke fill' put the line under the fill");
+          check(!sh[2].stroke.behindFill && !sh[3].stroke.behindFill, "'fill stroke' and 'markers' keep the line on top");
+          check(sh[4].stroke.behindFill, "paint-order is inherited from a <g>"); } }
+    { // a 40×40 red square with a 10-wide black line: 3 px inside the edge is black with the line on top, red under it
+      Shape r; r.type=ShapeType::Rect; r.rect=QRectF(10,10,40,40); r.fill.type=FillType::Solid; r.fill.color=Qt::red;
+      r.stroke.enabled=true; r.stroke.color=Qt::black; r.stroke.width=10;
+      auto px=[](const Shape& s, int x, int y){ QImage im(60,60,QImage::Format_ARGB32_Premultiplied); im.fill(Qt::white);
+          { QPainter p(&im); p.setRenderHint(QPainter::Antialiasing); paintShape(p, s); } return im.pixel(x,y); };
+      check(px(r,13,30)==qRgb(0,0,0), "a line on top covers the fill's edge");
+      Shape u=r; u.stroke.behindFill=true;
+      check(px(u,13,30)==qRgb(255,0,0) && px(u,7,30)==qRgb(0,0,0), "a line under the fill shows only outside the shape");
+      Document d; d.shapes.push_back(u); Document rt=Document::fromJson(d.toJson());
+      check(!rt.shapes.isEmpty() && rt.shapes[0].stroke.behindFill, "a line under the fill survives a save (JSON round trip)");
+      const QByteArray svg = writeSvg({u}, QRectF(0,0,60,60));
+      QVector<Shape> back = svgLeaves(parseSvg(svg));
+      check(svg.contains("paint-order=\"stroke\"") && back.size()==1 && back[0].stroke.behindFill, "SVG export writes paint-order and reads it back"); }
     std::printf("[svg] length units + external/local images\n");
     { QVector<Shape> sh = parseSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"0\" y=\"0\" width=\"1in\" height=\"72pt\"/></svg>");
       check(!sh.isEmpty() && qAbs(sh[0].rect.width()-96)<1 && qAbs(sh[0].rect.height()-96)<1, "CSS length units: 1in and 72pt both resolve to 96px"); }

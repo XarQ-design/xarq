@@ -715,6 +715,85 @@ static void paintSoftRegion(QPainter& g, const Shape& s) {
     g.drawImage(devB.topLeft(), img); g.restore();
 }
 
+// The line, in whichever form the stroke takes. `dp` is the shape's outline in document space.
+static void paintLine(QPainter& g, const Shape& s, const QPainterPath& dp) {
+    // Vector / stroke-shape stroke: warp a vector shape along the path (repeated or stretched).
+    if (s.stroke.enabled && !s.stroke.strokeShapePaths.isEmpty() && s.stroke.width > 0.001) {
+        paintVectorStroke(g, dp, s.stroke);
+    }
+    // Art/textured brush: stamp the ink along the path instead of a plain pen stroke.
+    else if (s.stroke.enabled && !s.stroke.brushInk.isNull() && s.stroke.width > 0.001) {
+        paintBrush(g, dp, s.stroke);
+    }
+    // Variable-width / pressure stroke: a filled outline whose half-width follows the profile.
+    else if (s.stroke.enabled && s.stroke.varWidth && !s.stroke.widthProfile.isEmpty() && s.stroke.width > 0.001) {
+        paintVarWidth(g, dp, s.stroke);
+    }
+    // Calligraphic (flat/angled nib): sweep a fixed-angle nib along the path (Minkowski sum with a
+    // segment) — thick where the path runs perpendicular to the nib, thin where parallel.
+    else if (s.stroke.enabled && s.stroke.calligraphic && s.stroke.width > 0.001) {
+        const double th=s.stroke.calligAngle*M_PI/180.0;
+        const QPointF v(s.stroke.width*0.5*std::cos(th), s.stroke.width*0.5*std::sin(th));
+        QColor sc=s.stroke.color; if(s.stroke.transp>0.001) sc.setAlphaF(sc.alphaF()*qBound(0.0,1.0-s.stroke.transp,1.0));
+        QPainterPath fill;
+        for(const QPolygonF& poly : dp.toSubpathPolygons()){
+            if(poly.size()<2) continue;
+            QPolygonF rib; rib.reserve(poly.size()*2);
+            for(const QPointF& p: poly) rib << p+v;
+            for(int i=poly.size()-1;i>=0;--i) rib << poly[i]-v;
+            fill.addPolygon(rib); fill.closeSubpath();
+        }
+        fill.setFillRule(Qt::WindingFill);
+        g.save(); g.setRenderHint(QPainter::Antialiasing,true); g.setPen(Qt::NoPen); g.setBrush(sc); g.drawPath(fill); g.restore();
+    }
+    // Stroke (constant width in document units; map to device via the painter)
+    else if (s.stroke.enabled && s.stroke.width > 0.001) {
+        QColor sc = s.stroke.color;
+        if (s.stroke.transp > 0.001) sc.setAlphaF(sc.alphaF() * qBound(0.0, 1.0 - s.stroke.transp, 1.0));
+        QPen pen(sc);
+        pen.setWidthF(s.stroke.width);
+        pen.setCapStyle(s.stroke.cap);
+        pen.setJoinStyle(s.stroke.join);
+        if (!s.stroke.dashes.isEmpty()) pen.setDashPattern(s.stroke.dashes);
+        g.setPen(pen);
+        g.setBrush(Qt::NoBrush);
+        g.drawPath(dp);
+
+        // Arrowheads: stock shapes (Kernel/arrows.cpp) filled in the stroke colour at each OPEN end,
+        // scaled by the file's FIXED16 factor × the line width (k = scale·width/144, ports GetArrowMatrix),
+        // rotated so the tip points outward along the tangent. Closed subpaths get no arrows.
+        if ((s.stroke.startArrow || s.stroke.endArrow) && dp.length() > 0.5) {
+            const double len = dp.length();
+            const bool closed = (dp.pointAtPercent(0.0) - dp.pointAtPercent(1.0)).manhattanLength() < 0.5;
+            if (!closed) {
+                const double w = (s.stroke.width > 0.001) ? s.stroke.width : 1.5;   // ZEROWIDTH guard (1125mp/750)
+                const double delta = qBound(0.0005, 3.0/qMax(len,1.0), 0.05);
+                auto drawArrow = [&](int id, double sw, double sh, const QPointF& P, const QPointF& D){
+                    if (id == 0) return;
+                    const QPointF out = P - D; if (std::hypot(out.x(), out.y()) < 1e-6) return;  // outward tangent
+                    QPointF centre; bool eo = false;
+                    QPainterPath stock = stockArrowPath(id, centre, eo);
+                    const double kw = qMax(0.02, sw) * w / 144.0, kh = qMax(0.02, sh) * w / 144.0;
+                    QTransform T;
+                    T.translate(P.x(), P.y());
+                    T.rotate(qRadiansToDegrees(std::atan2(out.y(), out.x())));   // aim +X (tip) outward
+                    T.scale(kw, kh);
+                    T.translate(-centre.x(), -centre.y());
+                    QPainterPath ap = T.map(stock);
+                    if (eo) ap.setFillRule(Qt::OddEvenFill);
+                    g.fillPath(ap, sc);
+                };
+                if (s.stroke.endArrow)
+                    drawArrow(s.stroke.endArrow, s.stroke.endArrowW, s.stroke.endArrowH,
+                              dp.pointAtPercent(1.0), dp.pointAtPercent(1.0 - delta));
+                if (s.stroke.startArrow)
+                    drawArrow(s.stroke.startArrow, s.stroke.startArrowW, s.stroke.startArrowH,
+                              dp.pointAtPercent(0.0), dp.pointAtPercent(delta));
+            }
+        }
+    }
+}
+
 void paintShape(QPainter& g, const Shape& s) {
     if (!s.visible || s.opacity <= 0.001) return;
     // Under-effects (drop shadow, 3-D extrude, contour) render BENEATH the object. Every special render
@@ -808,6 +887,9 @@ void paintShape(QPainter& g, const Shape& s) {
     if (extrudeDrawsFront(s.extrude)) { g.restore(); return; }
     paintContour(g, dp, s.contour);
 
+    // SVG paint-order can put the line under the fill, so a closed shape shows only its outer half.
+    if (s.stroke.behindFill) { g.setRenderHint(QPainter::Antialiasing, true); paintLine(g, s, dp); }
+
     // Rich text: each per-character run painted with its own solid colour (glyphs already
     // carry their own font via layoutRuns). Only taken when textRuns is non-empty — XAR text
     // (always empty runs) falls through to the classic single-brush fill below, byte-identical.
@@ -874,81 +956,7 @@ void paintShape(QPainter& g, const Shape& s) {
 
     paintBevel(g, dp, s.bevel);
 
-    // Vector / stroke-shape stroke: warp a vector shape along the path (repeated or stretched).
-    if (s.stroke.enabled && !s.stroke.strokeShapePaths.isEmpty() && s.stroke.width > 0.001) {
-        paintVectorStroke(g, dp, s.stroke);
-    }
-    // Art/textured brush: stamp the ink along the path instead of a plain pen stroke.
-    else if (s.stroke.enabled && !s.stroke.brushInk.isNull() && s.stroke.width > 0.001) {
-        paintBrush(g, dp, s.stroke);
-    }
-    // Variable-width / pressure stroke: a filled outline whose half-width follows the profile.
-    else if (s.stroke.enabled && s.stroke.varWidth && !s.stroke.widthProfile.isEmpty() && s.stroke.width > 0.001) {
-        paintVarWidth(g, dp, s.stroke);
-    }
-    // Calligraphic (flat/angled nib): sweep a fixed-angle nib along the path (Minkowski sum with a
-    // segment) — thick where the path runs perpendicular to the nib, thin where parallel.
-    else if (s.stroke.enabled && s.stroke.calligraphic && s.stroke.width > 0.001) {
-        const double th=s.stroke.calligAngle*M_PI/180.0;
-        const QPointF v(s.stroke.width*0.5*std::cos(th), s.stroke.width*0.5*std::sin(th));
-        QColor sc=s.stroke.color; if(s.stroke.transp>0.001) sc.setAlphaF(sc.alphaF()*qBound(0.0,1.0-s.stroke.transp,1.0));
-        QPainterPath fill;
-        for(const QPolygonF& poly : dp.toSubpathPolygons()){
-            if(poly.size()<2) continue;
-            QPolygonF rib; rib.reserve(poly.size()*2);
-            for(const QPointF& p: poly) rib << p+v;
-            for(int i=poly.size()-1;i>=0;--i) rib << poly[i]-v;
-            fill.addPolygon(rib); fill.closeSubpath();
-        }
-        fill.setFillRule(Qt::WindingFill);
-        g.save(); g.setRenderHint(QPainter::Antialiasing,true); g.setPen(Qt::NoPen); g.setBrush(sc); g.drawPath(fill); g.restore();
-    }
-    // Stroke (constant width in document units; map to device via the painter)
-    else if (s.stroke.enabled && s.stroke.width > 0.001) {
-        QColor sc = s.stroke.color;
-        if (s.stroke.transp > 0.001) sc.setAlphaF(sc.alphaF() * qBound(0.0, 1.0 - s.stroke.transp, 1.0));
-        QPen pen(sc);
-        pen.setWidthF(s.stroke.width);
-        pen.setCapStyle(s.stroke.cap);
-        pen.setJoinStyle(s.stroke.join);
-        if (!s.stroke.dashes.isEmpty()) pen.setDashPattern(s.stroke.dashes);
-        g.setPen(pen);
-        g.setBrush(Qt::NoBrush);
-        g.drawPath(dp);
-
-        // Arrowheads: stock shapes (Kernel/arrows.cpp) filled in the stroke colour at each OPEN end,
-        // scaled by the file's FIXED16 factor × the line width (k = scale·width/144, ports GetArrowMatrix),
-        // rotated so the tip points outward along the tangent. Closed subpaths get no arrows.
-        if ((s.stroke.startArrow || s.stroke.endArrow) && dp.length() > 0.5) {
-            const double len = dp.length();
-            const bool closed = (dp.pointAtPercent(0.0) - dp.pointAtPercent(1.0)).manhattanLength() < 0.5;
-            if (!closed) {
-                const double w = (s.stroke.width > 0.001) ? s.stroke.width : 1.5;   // ZEROWIDTH guard (1125mp/750)
-                const double delta = qBound(0.0005, 3.0/qMax(len,1.0), 0.05);
-                auto drawArrow = [&](int id, double sw, double sh, const QPointF& P, const QPointF& D){
-                    if (id == 0) return;
-                    const QPointF out = P - D; if (std::hypot(out.x(), out.y()) < 1e-6) return;  // outward tangent
-                    QPointF centre; bool eo = false;
-                    QPainterPath stock = stockArrowPath(id, centre, eo);
-                    const double kw = qMax(0.02, sw) * w / 144.0, kh = qMax(0.02, sh) * w / 144.0;
-                    QTransform T;
-                    T.translate(P.x(), P.y());
-                    T.rotate(qRadiansToDegrees(std::atan2(out.y(), out.x())));   // aim +X (tip) outward
-                    T.scale(kw, kh);
-                    T.translate(-centre.x(), -centre.y());
-                    QPainterPath ap = T.map(stock);
-                    if (eo) ap.setFillRule(Qt::OddEvenFill);
-                    g.fillPath(ap, sc);
-                };
-                if (s.stroke.endArrow)
-                    drawArrow(s.stroke.endArrow, s.stroke.endArrowW, s.stroke.endArrowH,
-                              dp.pointAtPercent(1.0), dp.pointAtPercent(1.0 - delta));
-                if (s.stroke.startArrow)
-                    drawArrow(s.stroke.startArrow, s.stroke.startArrowW, s.stroke.startArrowH,
-                              dp.pointAtPercent(0.0), dp.pointAtPercent(delta));
-            }
-        }
-    }
+    if (!s.stroke.behindFill) paintLine(g, s, dp);
     g.restore();
 }
 

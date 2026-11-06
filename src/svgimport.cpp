@@ -143,6 +143,7 @@ struct Ctx { QTransform xf; QColor fill=Qt::black; bool fillOn=true; QColor stro
     Qt::PenJoinStyle join = Qt::RoundJoin;
     QVector<qreal>   dashes;
     bool nonScalingStroke = false;   // vector-effect: the width is already in document units. Per-element: never inherited.
+    bool strokeFirst = false;        // paint-order puts the stroke before the fill (inherited)
     Qt::FillRule fillRule = Qt::WindingFill;   // SVG's default is nonzero, not even-odd
     QString label;   // inkscape:label / data-name, inherited so a named LAYER names the drawable inside it
     // 'opacity' is per-element and MULTIPLIES down the tree, but within one element the cascade
@@ -228,6 +229,12 @@ void applyDecl(Ctx& c, const QString& k, const QString& v) {
     else if(k=="stroke"){ QColor col; if(!v.startsWith("url(") && parseColor(v,col)){ c.stroke=col; c.strokeOn=true; } else if(!v.startsWith("url(")) c.strokeOn=false; }
     else if(k=="stroke-width") c.strokeW=num(v);
     else if(k=="vector-effect") c.nonScalingStroke = v.trimmed()=="non-scaling-stroke";
+    else if(k=="paint-order"){   // the paints named go first, in that order; the rest follow as fill, stroke, markers
+        const QStringList t = v.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if(t.value(0) != QLatin1String("inherit")){
+            const int si = t.indexOf(QStringLiteral("stroke")), fi = t.indexOf(QStringLiteral("fill"));
+            c.strokeFirst = si >= 0 && (fi < 0 || si < fi);
+        } }
     else if(k=="opacity") c.elemOpacity = qBound(0.0, v.toDouble(), 1.0);      // assigned here; folded in after the cascade
     else if(k=="fill-opacity") c.fillOpacity = qBound(0.0, v.toDouble(), 1.0);
     else if(k=="stroke-opacity") c.strokeOpacity = qBound(0.0, v.toDouble(), 1.0);
@@ -261,7 +268,7 @@ void applyPresentation(Ctx& c, const QXmlStreamAttributes& a) {
     for (const QString& k : {QStringLiteral("fill"),QStringLiteral("stroke"),QStringLiteral("stroke-width"),
              QStringLiteral("opacity"),QStringLiteral("fill-opacity"),QStringLiteral("stroke-opacity"),
              QStringLiteral("stroke-linecap"),QStringLiteral("stroke-linejoin"),QStringLiteral("stroke-dasharray"),
-             QStringLiteral("fill-rule"),QStringLiteral("vector-effect"),QStringLiteral("font-size"),
+             QStringLiteral("fill-rule"),QStringLiteral("vector-effect"),QStringLiteral("paint-order"),QStringLiteral("font-size"),
              QStringLiteral("font-family"),QStringLiteral("font-weight"),QStringLiteral("font-style"),QStringLiteral("text-anchor")})
         if (a.hasAttribute(k)) applyDecl(c, k, a.value(k).toString());
 }
@@ -345,7 +352,7 @@ void styleShape(Shape& s, const Ctx& c) {
     else s.fill.type=FillType::None;
     s.stroke.enabled=c.strokeOn;
     if(c.strokeOn){ s.stroke.color=c.stroke; s.stroke.width=c.strokeW*strokeScale(c);
-                    s.stroke.cap=c.cap; s.stroke.join=c.join;
+                    s.stroke.cap=c.cap; s.stroke.join=c.join; s.stroke.behindFill=c.strokeFirst;
                     // SVG's dash lengths are USER UNITS; QPen multiplies its pattern by the pen width,
                     // so a 10-unit dash on a 10-wide stroke came out 10x too long. Convert here, where
                     // the width is known. Both are user units, so the pattern scales with the width.
@@ -680,7 +687,7 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
             //     A style STACK tracks nested tspans (a nested run inherits its parent tspan, not the <text>).
             if (el=="text") {
                 struct Run { QString txt; QFont font; QColor fill; bool fillOn; bool strokeOn; QColor stroke;
-                             double strokeW; double opacity; QPainter::CompositionMode blend; };
+                             double strokeW; double opacity; QPainter::CompositionMode blend; bool strokeFirst; };
                 auto mkFont=[](const Ctx& cc){ QFont f(cc.fontFamily.isEmpty()? QStringLiteral("DejaVu Sans") : cc.fontFamily);
                     f.setPixelSize(qMax(1,qRound(cc.fontSize))); f.setWeight(QFont::Weight(qBound(1,cc.fontWeight,1000))); f.setItalic(cc.italic); return f; };
                 const double tx=D("x"), ty=D("y");
@@ -695,7 +702,7 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
                         const Run& rn=chunk[0];
                         Shape s; s.type=ShapeType::Text; s.text=rn.txt; s.font=rn.font; s.blend=rn.blend;
                         if(rn.fillOn){ s.fill.type=FillType::Solid; s.fill.color=rn.fill; } else s.fill.type=FillType::None;
-                        s.stroke.enabled=rn.strokeOn; if(rn.strokeOn){ s.stroke.color=rn.stroke; s.stroke.width=rn.strokeW*strokeScale(c); }
+                        s.stroke.enabled=rn.strokeOn; if(rn.strokeOn){ s.stroke.color=rn.stroke; s.stroke.width=rn.strokeW*strokeScale(c); s.stroke.behindFill=rn.strokeFirst; }
                         s.opacity=qBound(0.0,rn.opacity,1.0);
                         s.transform = QTransform::fromTranslate(px, chunkY-QFontMetricsF(rn.font).ascent()) * c.xf;   // baseline at chunkY
                         s.name=c.label.isEmpty()?QStringLiteral("text"):c.label;
@@ -718,7 +725,7 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
                         s.font=chunk[0].font;                                   // base (uncovered chars fall back; here all are covered)
                         if(chunk[0].fillOn){ s.fill.type=FillType::Solid; s.fill.color=chunk[0].fill; } else s.fill.type=FillType::None;
                         s.stroke.enabled=chunk[0].strokeOn;                     // text stroke is uniform-per-line (not per-run in the model)
-                        if(chunk[0].strokeOn){ s.stroke.color=chunk[0].stroke; s.stroke.width=chunk[0].strokeW*strokeScale(c); }
+                        if(chunk[0].strokeOn){ s.stroke.color=chunk[0].stroke; s.stroke.width=chunk[0].strokeW*strokeScale(c); s.stroke.behindFill=chunk[0].strokeFirst; }
                         s.opacity=qBound(0.0,chunk[0].opacity,1.0);
                         s.transform = QTransform::fromTranslate(px, chunkY-maxAsc) * c.xf;   // shared baseline at chunkY
                         s.name=c.label.isEmpty()?QStringLiteral("text"):c.label;
@@ -732,13 +739,13 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
                     const QFont f=mkFont(cc); const double op=qBound(0.0,cc.opacity,1.0);
                     if(!chunk.isEmpty()){ Run& last=chunk.back();   // merge consecutive runs with identical style into one shape
                         if(last.font==f && last.fillOn==cc.fillOn && last.fill==cc.fill && last.strokeOn==cc.strokeOn
-                           && (!cc.strokeOn || (last.stroke==cc.stroke && last.strokeW==cc.strokeW))
+                           && (!cc.strokeOn || (last.stroke==cc.stroke && last.strokeW==cc.strokeW && last.strokeFirst==cc.strokeFirst))
                            && last.blend==cc.blend && qAbs(last.opacity-op)<1e-9){ last.txt+=raw; return; } }
                     // Text builds its fill directly rather than through styleShape, so fill-opacity has
                     // to be folded in here or it is dropped for <text> alone.
                     QColor rf = cc.fill;
                     if(cc.fillOpacity < 0.999) rf.setAlphaF(rf.alphaF()*cc.fillOpacity);
-                    chunk.push_back(Run{ raw, f, rf, cc.fillOn, cc.strokeOn, cc.stroke, cc.strokeW, op, cc.blend }); };
+                    chunk.push_back(Run{ raw, f, rf, cc.fillOn, cc.strokeOn, cc.stroke, cc.strokeW, op, cc.blend, cc.strokeFirst }); };
                 QVector<Ctx> st; st.push_back(c);   // style stack (top = current run style; nested tspans inherit their parent)
                 int depth=1;
                 while(!r.atEnd() && depth>0){

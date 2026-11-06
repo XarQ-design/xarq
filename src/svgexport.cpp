@@ -102,6 +102,7 @@ QString strokeAttr(const Stroke& s, const QTransform& t = QTransform()) {
     QString a = " stroke=\""+col(s.color)+"\" stroke-width=\""+n(w)+"\"";   // SVG forbids negative width
     const double so = (1.0-qBound(0.0,s.transp,1.0))*s.color.alphaF();
     if (so < 1.0) a += " stroke-opacity=\""+n(qBound(0.0,so,1.0))+"\"";
+    if (s.behindFill) a += " paint-order=\"stroke\"";
     if (s.cap  != Qt::FlatCap)  a += " stroke-linecap=\""+QString(s.cap==Qt::RoundCap?"round":"square")+"\"";
     if (s.join != Qt::MiterJoin) a += " stroke-linejoin=\""+QString(s.join==Qt::RoundJoin?"round":"bevel")+"\"";
     if (!s.dashes.isEmpty()) { QStringList d; for (qreal v : s.dashes) d << n(qMax(0.0, v*w));   // pen-width units, clamped >=0

@@ -638,6 +638,8 @@ void InfoBar::rebuild(){
         check("Taper", sel?sel->stroke.varWidth:false, [this](bool on){ m_c->applyToSelection([on](Shape&sh){ sh.stroke.varWidth=on;
             if(on && sh.stroke.widthProfile.isEmpty()) sh.stroke.widthProfile={ {0.0,0.15},{0.5,1.0},{1.0,0.15} }; },"Variable width"); });
         check("Callig", sel?sel->stroke.calligraphic:false, [this](bool on){ m_c->applyToSelection([on](Shape&sh){ sh.stroke.calligraphic=on; },"Calligraphic"); });
+        // Line drawn under the fill (SVG paint-order): only its outer half shows on a closed shape.
+        check("Under fill", sel?sel->stroke.behindFill:false, [this](bool on){ m_c->applyToSelection([on](Shape&sh){ sh.stroke.behindFill=on; },"Line under fill"); });
         dspin("Nib°",-90,90,sel?sel->stroke.calligAngle:30,"°",[this](double v){ m_c->applyToSelection([v](Shape&sh){ sh.stroke.calligraphic=true; sh.stroke.calligAngle=v; },"Nib angle"); });
         if(m_c->tool()==Tool::Freehand)
             dspin("Smooth",0.5,40,m_c->freehandSmoothing()," px",[this](double v){ m_c->setFreehandSmoothing(v); });
