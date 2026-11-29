@@ -1048,6 +1048,30 @@ bool Canvas::importOfficeDrawing(const QString& path){
                              : "No slides found in the presentation.");
     return false;
 }
+bool Canvas::importIdml(const QString& path){
+    QFile f(path); if(!f.open(QIODevice::ReadOnly)) return false;
+    const QMap<QString,QByteArray> zip=readZipEntries(f.readAll()); f.close();
+    if(!zip.contains("designmap.xml")){ emit statusMessage("Not a readable InDesign Markup (IDML) file."); return false; }
+    IdmlImportStats st;
+    Document pd=importIdmlDocument(zip,QFileInfo(path).absolutePath(),&st);
+    QStringList notes;
+    if(st.pages>1) notes<<QStringLiteral("%1 pages").arg(st.pages);
+    if(st.missingPictures) notes<<QStringLiteral("%1 linked picture(s) not found").arg(st.missingPictures);
+    if(st.tables) notes<<QStringLiteral("%1 table(s) left out").arg(st.tables);
+    // Threaded frames point at their followers by position, which holds only when the pages open as a new document.
+    if(m_doc.shapes.isEmpty() && !pd.shapes.isEmpty()){
+        m_doc.pageSize=pd.pageSize; m_doc.pageCount=qMax(1,pd.pageCount);
+        warnMissingFonts(pd.shapes);
+        addShapes(pd.shapes,"Import InDesign");
+        zoomFit();
+        emit statusMessage(QStringLiteral("Imported %1.%2").arg(QFileInfo(path).fileName(),notes.isEmpty()?QString():QStringLiteral(" %1.").arg(notes.join(QStringLiteral(", ")))));
+        return true;
+    }
+    for(Shape& s: pd.shapes) s.nextFrame=-1;
+    if(adoptLayers(pd,path,"Import InDesign",notes.join(QStringLiteral(", ")))) return true;
+    emit statusMessage("No pages found in the InDesign file.");
+    return false;
+}
 bool Canvas::importCad(const QString& path){
     CadImportStats st;
     emit statusMessage("Reading the CAD model…");

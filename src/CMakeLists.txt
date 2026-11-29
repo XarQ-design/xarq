@@ -113,6 +113,7 @@ add_executable(xarq
     ansiart.cpp
     dwfimport.cpp
     drawingml.cpp
+    idml.cpp
     swfimport.cpp
     cadimport.cpp
     basis.cpp

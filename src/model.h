@@ -343,6 +343,7 @@ struct Shape {
     int     textCols = 1;                      // columns within the frame
     double  textColGap = 20;                   // gap between columns
     int     textAlign = 0;                     // 0 left, 1 centre, 2 right, 3 justified
+    QVector<int> paraAligns;                   // rich frames: each paragraph's own alignment (same codes); empty => textAlign throughout
     double  firstLineIndent = 0.0;             // extra left offset on the first line of each paragraph (doc px); 0 = none
     double  leftIndent = 0.0;                  // left margin applied to every line (doc px); 0 = none
     double  rightIndent = 0.0;                 // right margin (narrows the wrap/align width, doc px); 0 = none
@@ -363,6 +364,7 @@ struct Shape {
     int     nextFrame = -1;                      // linked text: index (in Document.shapes) of the frame this story overflows INTO (-1 = none / chain tail)
     mutable int overflowStart = -1;              // TRANSIENT (not serialised): during frame layout, first char index that overflowed the frame; -1 = all fit
     bool    repel = false;                       // this object repels overlapping text frames (text flows around it)
+    bool    ignoreWrap = false;                  // text frame: lines aren't pushed aside by repelling objects (InDesign's Ignore Text Wrap)
     QVector<QRectF> textWrapObstacles;          // text frame: LOCAL-space rects of repelling objects (derived; empty => no wrap)
     int     anchorTextIndex = -1;                // GRAPHIC: index (in Document.shapes) of the text frame it flows inline with (-1 none)
     int     anchorChar = 0;                      // GRAPHIC: character position of the inline anchor within that frame

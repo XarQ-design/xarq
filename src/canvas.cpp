@@ -1688,6 +1688,7 @@ bool Canvas::dropImportByExtension(const QString& p){
     if(ends(".swf"))  return importSwf(p);
     if(ends(".basis")) return importBasis(p);
     if(ends(".step")||ends(".stp")||ends(".igs")||ends(".iges")) return importCad(p);
+    if(ends(".idml")) return importIdml(p);
     if(ends(".pptx")||ends(".ppsx")||ends(".potx")||ends(".pptm")||ends(".ppsm")||ends(".potm")||
        ends(".xlsx")||ends(".xlsm")||ends(".xltx")||ends(".xltm")) return importOfficeDrawing(p);
     if(ends(".dwfx")) return importXps(p);
@@ -2170,16 +2171,24 @@ void Canvas::flowTextChains(Document& d) const {
     for(int i=0;i<n;++i){
         Shape& head=d.shapes[i];
         if(head.type!=ShapeType::Text || head.nextFrame<0 || isTarget.contains(i)) continue;  // only chain heads
-        QString remaining=head.text; int idx=i; int guard=0; QSet<int> seen;
+        QString remaining=head.text; QVector<TextRun> runs=head.textRuns; QVector<int> aligns=head.paraAligns; int idx=i; int guard=0; QSet<int> seen;
+        // A rich story's runs go along with its text: each frame keeps the runs over its slice, re-based to it.
+        auto slice=[](const QVector<TextRun>& in, int from, int to){ QVector<TextRun> out;
+            for(TextRun r: in){ const int a=qMax(r.start,from), b=qMin(r.start+r.len,to); if(b<=a) continue; r.start=a-from; r.len=b-a; out<<r; } return out; };
         while(idx>=0 && idx<n && guard++<n && !seen.contains(idx)){
             seen.insert(idx);
             Shape& f=d.shapes[idx];
             f.text=remaining;
+            if(!runs.isEmpty() || !f.textRuns.isEmpty()) f.textRuns=runs;
+            if(!aligns.isEmpty() || !f.paraAligns.isEmpty()) f.paraAligns=aligns;
             f.localPath();                          // populates f.overflowStart for this frame's geometry
             if(f.overflowStart>=0 && f.overflowStart<=remaining.size() && f.nextFrame>=0 && f.nextFrame<n){
-                remaining=remaining.mid(f.overflowStart);
-                f.text=f.text.left(f.overflowStart);
-            } else { remaining.clear(); }           // tail frame (or no overflow): keeps all remaining text
+                const int k=f.overflowStart, len=int(remaining.size());
+                remaining=remaining.mid(k);
+                f.text=f.text.left(k);
+                if(!runs.isEmpty()){ f.textRuns=slice(runs,0,k); runs=slice(runs,k,len); }
+                if(!aligns.isEmpty()){ const int done=int(f.text.count('\n')); f.paraAligns=aligns.mid(0,done+1); aligns=aligns.mid(done); }
+            } else { remaining.clear(); runs.clear(); aligns.clear(); }   // tail frame (or no overflow): keeps all remaining text
             idx=f.nextFrame;
             // don't break when the story runs out: keep walking so any downstream frames are CLEARED
             // (remaining=="") rather than left showing their own stale text.
@@ -2793,13 +2802,15 @@ bool Canvas::pasteRichText(){
 // → the frame layout is byte-identical to before repel existed.
 void Canvas::reflowText(){
     QVector<QRectF> obst;   // doc-space bounds of every repelling object
-    std::function<void(const Shape&)> gather=[&](const Shape& s){ if(s.repel) obst.push_back(s.docBounds()); for(const Shape& c:s.children) gather(c); };
+    // A text frame repels with its frame, whatever text it holds; other objects with their bounds.
+    auto repelBounds=[](const Shape& s){ return (s.type==ShapeType::Text && s.textFrame && s.rect.width()>4) ? s.transform.mapRect(s.rect) : s.docBounds(); };
+    std::function<void(const Shape&)> gather=[&](const Shape& s){ if(s.repel) obst.push_back(repelBounds(s)); for(const Shape& c:s.children) gather(c); };
     for(const Shape& s: m_doc.shapes) gather(s);
     std::function<void(Shape&)> apply=[&](Shape& s){
         if(s.type==ShapeType::Text && s.textFrame){
             QVector<QRectF> loc;
-            if(!obst.isEmpty()){ const QRectF fdoc=s.docBounds(); const QTransform inv=s.transform.inverted();
-                for(const QRectF& o: obst){ if(o==s.docBounds()) continue; if(!o.intersects(fdoc)) continue; loc.push_back(inv.mapRect(o)); } }
+            if(!obst.isEmpty() && !s.ignoreWrap){ const QRectF fdoc=s.docBounds(); const QTransform inv=s.transform.inverted();
+                for(const QRectF& o: obst){ if(o==s.docBounds() || (s.repel && o==repelBounds(s))) continue; if(!o.intersects(fdoc)) continue; loc.push_back(inv.mapRect(o)); } }
             if(loc!=s.textWrapObstacles) s.textWrapObstacles=loc;
         }
         for(Shape& c: s.children) apply(c);

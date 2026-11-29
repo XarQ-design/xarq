@@ -379,6 +379,7 @@ public:
     bool importAse(const QString& path);                             // Aseprite → frames, with its layers inside each
     bool importTextArt(const QString& path);                         // ANSI / ASCII art and its relatives, as a picture
     bool importDwf(const QString& path);                             // Autodesk DWF sheets (DWFx goes through importXps)
+    bool importIdml(const QString& path);                            // InDesign Markup Language pages, text frames threaded
     bool importOfficeDrawing(const QString& path);                   // PowerPoint slides and Excel sheets' drawings (DrawingML)
     bool importSwf(const QString& path);                             // Adobe Flash movies: frames as animation frames
     bool importCad(const QString& path);                             // STEP / IGES through Open CASCADE

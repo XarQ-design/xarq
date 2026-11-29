@@ -483,32 +483,106 @@ static QVector<GlyphPlace> layoutTextGlyphs(const Shape& s, const QVector<QFont>
         const int cols = qMax(1, s.textCols); const double colGap = s.textColGap;
         const double colW = (s.rect.width()-(cols-1)*colGap)/cols;
         const double colH = s.rect.height() > 4 ? s.rect.height() : 1e9;
-        QVector<QPair<int,int>> lines;                      // [start,end) char ranges
-        int i = 0;
+        // Indents narrow each line (the first line of a paragraph by its own indent too), as in plain frames.
+        const double li = s.leftIndent, ri = s.rightIndent, fi = s.firstLineIndent;
+        auto availOf = [&](bool first){ return qMax(1.0, colW - li - ri - (first ? fi : 0.0)); };
+        if (!s.textWrapObstacles.isEmpty()) {
+            // Text wrap: lines are fitted one at a time into the widest stretch of their column that no
+            // repelling object covers, stepping down past bands too narrow to hold a word.
+            int i = 0, col = 0, para = 0; double cy = 0; bool first = true, any = false;
+            int guard = 0;
+            while (i < n && guard++ < 4 * n + 1000) {
+                const double estH = (text[i] == '\n') ? baseH : hgt(i);
+                const double gap = (first && any && cy > 0) ? s.spaceBefore + s.spaceAfter : 0.0;
+                if (cy + gap + estH > colH && cy > 0) { ++col; cy = 0; if (col >= cols) { s.overflowStart = i; break; } continue; }
+                const double colX = col*(colW+colGap);
+                double left = colX + li + (first ? fi : 0.0), right = colX + colW - ri;
+                // The free stretches of this band once the obstacles are cut out of it.
+                QVector<QPair<double,double>> free{{left, right}};
+                for (const QRectF& o : s.textWrapObstacles) {
+                    if (o.bottom() <= cy + gap || o.top() >= cy + gap + estH) continue;
+                    QVector<QPair<double,double>> next;
+                    for (const auto& f : free) {
+                        if (o.right() <= f.first || o.left() >= f.second) { next << f; continue; }
+                        if (o.left() > f.first) next << qMakePair(f.first, o.left());
+                        if (o.right() < f.second) next << qMakePair(o.right(), f.second);
+                    }
+                    free = next;
+                }
+                QPair<double,double> best{left, left}; for (const auto& f : free) if (f.second - f.first > best.second - best.first) best = f;
+                const double minW = 3 * QFontMetricsF(fonts[qMin(i, n-1)]).averageCharWidth();
+                if (best.second - best.first < minW) { cy += gap + estH; if (cy > colH) { ++col; cy = 0; if (col >= cols) { s.overflowStart = i; break; } } continue; }
+                cy += gap;
+                const double avail = best.second - best.first;
+                // Fit as much of the paragraph as the stretch holds.
+                int a = i; double x = 0; int lastSpace = -1; bool wrapped = false;
+                while (i < n && text[i] != '\n') {
+                    if (text[i] == ' ') lastSpace = i;
+                    const double a2 = adv(i);
+                    if (x + a2 > avail && i > a) { wrapped = true; break; }
+                    x += a2; ++i;
+                }
+                int b = i;
+                if (wrapped) { if (lastSpace > a) { b = lastSpace; i = lastSpace + 1; } else b = i; }
+                const bool last = !wrapped;
+                double lh = baseH, la = baseAsc, lw = 0;
+                if (b > a) { lh = 0; la = 0; }
+                for (int j = a; j < b; ++j) { lh = qMax(lh, hgt(j)); la = qMax(la, asc(j)); lw += adv(j); }
+                if (lh <= 0) lh = baseH;
+                const int align = para < s.paraAligns.size() ? s.paraAligns[para] : s.textAlign;
+                double off = 0; if (align == 1) off = (avail-lw)/2; else if (align == 2) off = avail-lw;
+                double extra = 0;
+                if (align == 3 && !last && lw < avail) { int sp = 0; for (int j = a; j < b; ++j) if (text[j] == ' ') ++sp; if (sp > 0) extra = (avail-lw)/sp; }
+                double gx = best.first + off; const double base = cy + la;
+                for (int j = a; j < b; ++j) { pls.push_back({j, gx, base - shiftOf(j)}); gx += adv(j); if (extra > 0 && text[j] == ' ') gx += extra; }
+                cy += lh; any = true;
+                if (last) { first = true; ++para; if (i < n && text[i] == '\n') ++i; } else first = false;
+            }
+            return pls;
+        }
+        struct Line { int a, b; bool first, last; int para; };
+        QVector<Line> lines;                                // [start,end) char ranges
+        int i = 0, para = 0; bool first = true;
         while (i < n) {
             int lineStart = i; double x = 0; int lastSpace = -1; bool wrapped = false;
+            const double avail = availOf(first);
             while (i < n && text[i] != '\n') {
                 if (text[i] == ' ') lastSpace = i;
                 double a2 = adv(i);
-                if (x + a2 > colW && i > lineStart) {
-                    if (lastSpace > lineStart) { lines.push_back({lineStart, lastSpace}); i = lastSpace + 1; }
-                    else lines.push_back({lineStart, i});
+                if (x + a2 > avail && i > lineStart) {
+                    if (lastSpace > lineStart) { lines.push_back({lineStart, lastSpace, first, false, para}); i = lastSpace + 1; }
+                    else lines.push_back({lineStart, i, first, false, para});
                     wrapped = true; break;
                 }
                 x += a2; ++i;
             }
-            if (!wrapped) { lines.push_back({lineStart, i}); if (i < n && text[i] == '\n') ++i; }
+            if (wrapped) { first = false; continue; }
+            lines.push_back({lineStart, i, first, true, para}); first = true; ++para;
+            if (i < n && text[i] == '\n') ++i;
         }
         int col = 0; double cy = 0;
-        for (const auto& ln : lines) {
+        for (int li2 = 0; li2 < lines.size(); ++li2) {
+            const Line& ln = lines[li2];
             double lh = baseH, la = baseAsc, lw = 0;
-            if (ln.second > ln.first) { lh = 0; la = 0; }
-            for (int j = ln.first; j < ln.second; ++j) { lh = qMax(lh, hgt(j)); la = qMax(la, asc(j)); lw += adv(j); }
+            if (ln.b > ln.a) { lh = 0; la = 0; }
+            for (int j = ln.a; j < ln.b; ++j) { lh = qMax(lh, hgt(j)); la = qMax(la, asc(j)); lw += adv(j); }
             if (lh <= 0) lh = baseH;
-            if (cy + lh > colH && cy > 0) { ++col; cy = 0; if (col >= cols) break; }
-            double off = 0; if (s.textAlign == 1) off = (colW-lw)/2; else if (s.textAlign == 2) off = colW-lw;
-            double x = col*(colW+colGap) + off, base = cy + la;
-            for (int j = ln.first; j < ln.second; ++j) { pls.push_back({j, x, base - shiftOf(j)}); x += adv(j); }
+            const double gap = (ln.first && li2 > 0 && cy > 0) ? s.spaceBefore + s.spaceAfter : 0.0;   // between paragraphs
+            if (cy + gap + lh > colH && cy > 0) {
+                ++col; cy = 0;
+                if (col >= cols) { s.overflowStart = ln.a; break; }   // the rest flows into a linked frame, if any
+            } else cy += gap;
+            const double avail = availOf(ln.first);
+            const int align = ln.para < s.paraAligns.size() ? s.paraAligns[ln.para] : s.textAlign;
+            double off = 0; if (align == 1) off = (avail-lw)/2; else if (align == 2) off = avail-lw;
+            // Justified lines (all but a paragraph's last) spread the spare width over their spaces.
+            double extra = 0;
+            if (align == 3 && !ln.last && lw < avail) {
+                int spaces = 0; for (int j = ln.a; j < ln.b; ++j) if (text[j] == ' ') ++spaces;
+                if (spaces > 0) extra = (avail - lw) / spaces;
+            }
+            double x = col*(colW+colGap) + li + (ln.first ? fi : 0.0) + off, base = cy + la;
+            for (int j = ln.a; j < ln.b; ++j) { pls.push_back({j, x, base - shiftOf(j)}); x += adv(j); if (extra > 0 && text[j] == ' ') x += extra; }
             cy += lh;
         }
     }
@@ -1039,10 +1113,12 @@ QJsonObject Shape::toJson() const {
     if(!otFeatures.isEmpty()) o["tOT"]=QJsonArray::fromStringList(otFeatures);
     if(qAbs(lineSpacing-1.18)>1e-9) o["tLead"]=lineSpacing; if(tracking!=0.0) o["tTrack"]=tracking; if(textAspect!=1.0) o["tAsp"]=textAspect;
     if(spaceBefore!=0.0) o["tSpB"]=spaceBefore; if(spaceAfter!=0.0) o["tSpA"]=spaceAfter;
+    if(!paraAligns.isEmpty()){ QJsonArray pa; for(int a: paraAligns) pa.append(a); o["tPAl"]=pa; }
     if(firstLineIndent!=0.0) o["tInd1"]=firstLineIndent; if(leftIndent!=0.0) o["tIndL"]=leftIndent; if(rightIndent!=0.0) o["tIndR"]=rightIndent;
     if(tabWidth!=0.0) o["tTab"]=tabWidth;
     if(!tabStops.isEmpty()){ QJsonArray ta; for(const TabStop& t: tabStops) ta.append(QJsonArray{t.pos, t.align, int(t.leader.unicode())}); o["tStops"]=ta; }
     if(repel) o["repel"]=true;
+    if(ignoreWrap) o["noWrap"]=true;
     if(!textRuns.isEmpty()){ QJsonArray tr; for(const TextRun& r: textRuns){ QJsonObject ro{{"s",r.start},{"l",r.len},{"f",r.font.toString()},{"c",(qint64)r.color.rgba()}}; if(!r.url.isEmpty()) ro["u"]=r.url; if(r.baseline!=0.0) ro["bl"]=r.baseline; if(r.tracking!=0.0) ro["tk"]=r.tracking; tr.append(ro); } o["tRuns"]=tr; }
     if (shadow.on){ QJsonObject sj{{"o",ptJson(shadow.offset)},{"b",shadow.blur},{"c",colJson(shadow.color)}}; if(shadow.type) sj["ty"]=shadow.type;
         if(shadow.type==1){ sj["fsh"]=shadow.floorShear; sj["fsc"]=shadow.floorScale; } o["shadow"]=sj; }
@@ -1199,11 +1275,13 @@ Shape Shape::fromJson(const QJsonObject& o) {
     s.nextFrame=o["tNext"].toInt(-1);
     s.lineSpacing=o["tLead"].toDouble(1.18); s.tracking=o["tTrack"].toDouble(0.0); s.textAspect=o["tAsp"].toDouble(1.0);
     s.spaceBefore=o["tSpB"].toDouble(0.0); s.spaceAfter=o["tSpA"].toDouble(0.0);
+    for(const QJsonValue& v: o["tPAl"].toArray()) s.paraAligns.push_back(v.toInt());
     s.firstLineIndent=o["tInd1"].toDouble(0.0); s.leftIndent=o["tIndL"].toDouble(0.0); s.rightIndent=o["tIndR"].toDouble(0.0);
     s.tabWidth=o["tTab"].toDouble(0.0);
     if(o.contains("tStops")){ s.tabStops.clear(); for(const auto v: o["tStops"].toArray()){ const QJsonArray a=v.toArray();
         if(a.size()>=2){ TabStop t; t.pos=a[0].toDouble(); t.align=a[1].toInt(); int lc=a.size()>2?a[2].toInt():0; if(lc>0) t.leader=QChar(lc); s.tabStops.push_back(t); } } }
     s.repel=o["repel"].toBool(false);
+    s.ignoreWrap=o["noWrap"].toBool(false);
     if(o.contains("tRuns")){ for(const QJsonValue& v: o["tRuns"].toArray()){ QJsonObject ro=v.toObject(); TextRun r; r.start=ro["s"].toInt(); r.len=ro["l"].toInt(); r.font.fromString(ro["f"].toString()); r.color=QColor::fromRgba((QRgb)ro["c"].toVariant().toLongLong()); r.url=ro["u"].toString(); r.baseline=ro["bl"].toDouble(0.0); r.tracking=ro["tk"].toDouble(0.0); s.textRuns.push_back(r); } }
     s.smallCaps=o["tSC"].toBool(false); s.dropCap=o["tDrop"].toInt(0); s.hyphenate=o["tHyph"].toBool(false);
     s.listStyle=o["tList"].toInt(0); s.listIndent=o["tListI"].toDouble(0.0); s.listStart=o["tListS"].toInt(1);

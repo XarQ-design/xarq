@@ -124,6 +124,11 @@ QByteArray dwfZlibDictionary();                                  // the preset d
 struct DmlImportStats { int pages = 0, shapes = 0, pictures = 0, texts = 0, charts = 0, chartsDrawn = 0, smartArt = 0, unknownPresets = 0, missingPictures = 0; };
 Document importPptxDocument(const QMap<QString, QByteArray>& zip, DmlImportStats* stats = nullptr);
 Document importXlsxDrawings(const QMap<QString, QByteArray>& zip, DmlImportStats* stats = nullptr);
+// InDesign Markup Language (.idml): each page of each spread as a page, with its master's items beneath; shapes,
+// groups, placed images (embedded, or linked files found beside the document under baseDir) and text frames with
+// their stories, threaded frames linked. `zip` is the package's entries.
+struct IdmlImportStats { int pages = 0, spreads = 0, shapes = 0, texts = 0, pictures = 0, missingPictures = 0, tables = 0; };
+Document importIdmlDocument(const QMap<QString, QByteArray>& zip, const QString& baseDir, IdmlImportStats* stats = nullptr);
 // A Word document laid out down its pages: paragraphs as text frames, tables, and its drawings (shapes, text boxes,
 // pictures, groups) where they're anchored.
 Document importDocxDocument(const QMap<QString, QByteArray>& zip, DmlImportStats* stats = nullptr);

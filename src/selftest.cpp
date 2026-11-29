@@ -13421,6 +13421,66 @@ if(xara::pdfVectorAvailable()){
         check(pieTexts.contains("50%") && pieTexts.contains("25%") && pieTexts.contains("Share"), "DrawingML charts: percentage labels and the single series' title");
       }
 
+      // InDesign Markup: a page with its master's rectangle, a red rectangle, a grouped oval in a tint, an embedded
+      // picture, a rectangle on a hidden layer, and a centred story threaded through two frames.
+      {
+        QMap<QString,QByteArray> iz;
+        const QString pkg="xmlns:idPkg=\"http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging\"";
+        iz.insert("designmap.xml", QString("<?xml version=\"1.0\"?><Document "+pkg+" Self=\"d\"><Layer Self=\"lv\" Name=\"Art\" Visible=\"true\"/><Layer Self=\"lh\" Name=\"Off\" Visible=\"false\"/>"
+          "<idPkg:Graphic src=\"Resources/Graphic.xml\"/><idPkg:Styles src=\"Resources/Styles.xml\"/><idPkg:MasterSpread src=\"MasterSpreads/MasterSpread_m.xml\"/>"
+          "<idPkg:Spread src=\"Spreads/Spread_s.xml\"/><idPkg:Story src=\"Stories/Story_s1.xml\"/></Document>").toUtf8());
+        iz.insert("Resources/Graphic.xml", QString("<idPkg:Graphic "+pkg+"><Color Self=\"Color/Red\" Model=\"Process\" Space=\"RGB\" ColorValue=\"255 0 0\"/>"
+          "<Color Self=\"Color/Blue\" Model=\"Process\" Space=\"RGB\" ColorValue=\"0 0 255\"/><Color Self=\"Color/Green\" Model=\"Process\" Space=\"RGB\" ColorValue=\"0 255 0\"/>"
+          "<Color Self=\"Color/Black\" Model=\"Process\" Space=\"RGB\" ColorValue=\"0 0 0\"/><Tint Self=\"Tint/Half\" BaseColor=\"Color/Blue\" TintValue=\"50\"/><Swatch Self=\"Swatch/None\"/></idPkg:Graphic>").toUtf8());
+        iz.insert("Resources/Styles.xml", QString("<idPkg:Styles "+pkg+"><RootParagraphStyleGroup><ParagraphStyle Self=\"ParagraphStyle/Body\" PointSize=\"12\" Justification=\"CenterAlign\">"
+          "<Properties><AppliedFont type=\"string\">DejaVu Sans</AppliedFont></Properties></ParagraphStyle></RootParagraphStyleGroup></idPkg:Styles>").toUtf8());
+        auto rect=[](const char* self, const char* xf, double w, double h, const QString& extra, const QString& inner){
+          return QString("<Rectangle Self=\"%1\" ItemTransform=\"%2\" %3><Properties><PathGeometry><GeometryPathType PathOpen=\"false\"><PathPointArray>"
+            "<PathPointType Anchor=\"0 0\"/><PathPointType Anchor=\"0 %5\"/><PathPointType Anchor=\"%4 %5\"/><PathPointType Anchor=\"%4 0\"/></PathPointArray></GeometryPathType></PathGeometry></Properties>%6</Rectangle>")
+            .arg(self, xf, extra).arg(w).arg(h).arg(inner); };
+        auto frame=[](const char* self, const char* xf, const char* prev, const char* next){
+          return QString("<TextFrame Self=\"%1\" ParentStory=\"s1\" PreviousTextFrame=\"%3\" NextTextFrame=\"%4\" ItemTransform=\"%2\"><Properties><PathGeometry><GeometryPathType PathOpen=\"false\"><PathPointArray>"
+            "<PathPointType Anchor=\"0 0\"/><PathPointType Anchor=\"0 30\"/><PathPointType Anchor=\"200 30\"/><PathPointType Anchor=\"200 0\"/></PathPointArray></GeometryPathType></PathGeometry></Properties>"
+            "<TextFramePreference TextColumnCount=\"1\"/></TextFrame>").arg(self, xf, prev, next); };
+        iz.insert("MasterSpreads/MasterSpread_m.xml", QString("<idPkg:MasterSpread "+pkg+"><MasterSpread Self=\"mA\" ItemTransform=\"1 0 0 1 0 0\"><Page Self=\"mp\" GeometricBounds=\"0 0 720 540\" ItemTransform=\"1 0 0 1 0 0\"/>"
+          +rect("mr","1 0 0 1 0 0",540,20,"FillColor=\"Color/Green\" StrokeColor=\"Swatch/None\"","")+"</MasterSpread></idPkg:MasterSpread>").toUtf8());
+        QImage tiny(2,2,QImage::Format_ARGB32); tiny.fill(Qt::yellow); QByteArray tpng; { QBuffer bb(&tpng); bb.open(QIODevice::WriteOnly); tiny.save(&bb,"PNG"); }
+        const QString image="<Image Self=\"im\" ItemTransform=\"1 0 0 1 0 0\"><Properties><Contents>"+QString::fromLatin1(tpng.toBase64())+"</Contents><GraphicBounds Left=\"0\" Top=\"0\" Right=\"100\" Bottom=\"100\"/></Properties></Image>";
+        iz.insert("Spreads/Spread_s.xml", QString("<idPkg:Spread "+pkg+"><Spread Self=\"sp\" ItemTransform=\"1 0 0 1 0 0\"><Page Self=\"p1\" AppliedMaster=\"mA\" GeometricBounds=\"0 0 720 540\" ItemTransform=\"1 0 0 1 0 0\"/>"
+          +rect("r1","1 0 0 1 36 36",72,36,"FillColor=\"Color/Red\" StrokeColor=\"Swatch/None\" ItemLayer=\"lv\"","")
+          +"<Group Self=\"g\" ItemTransform=\"1 0 0 1 100 200\">"+rect("r2","1 0 0 1 0 0",40,40,"FillColor=\"Tint/Half\" StrokeColor=\"Color/Black\" StrokeWeight=\"3\"","")+"</Group>"
+          +rect("r3","1 0 0 1 300 36",100,100,"StrokeColor=\"Swatch/None\"",image)
+          +rect("r4","1 0 0 1 0 600",50,50,"FillColor=\"Color/Red\" ItemLayer=\"lh\"","")
+          +frame("tfA","1 0 0 1 36 300","n","tfB")+frame("tfB","1 0 0 1 300 300","tfA","n")+"</Spread></idPkg:Spread>").toUtf8());
+        QString words; for(int i=0;i<40;++i) words+="Threaded words flow on ";
+        iz.insert("Stories/Story_s1.xml", QString("<idPkg:Story "+pkg+"><Story Self=\"s1\"><ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Body\">"
+          "<CharacterStyleRange><Content>"+words+"</Content></CharacterStyleRange><CharacterStyleRange FontStyle=\"Bold\" FillColor=\"Color/Red\"><Content>bold end</Content><Br/></CharacterStyleRange>"
+          "</ParagraphStyleRange><ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Body\" Justification=\"RightAlign\"><CharacterStyleRange><Content>Signed</Content></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>").toUtf8());
+        IdmlImportStats is; const Document idoc=importIdmlDocument(iz,QString(),&is);
+        check(idoc.pageCount==1 && qAbs(idoc.pageSize.width()-720)<0.01 && qAbs(idoc.pageSize.height()-960)<0.01, "IDML: a page in points, as XarQ pixels");
+        const QVector<Shape>& sh=idoc.shapes;
+        check(!sh.isEmpty() && sh[0].fill.color==QColor(0,255,0) && sh[0].transform.mapRect(sh[0].path.boundingRect()).toRect()==QRect(0,0,720,27), "IDML: the master's items beneath the page's own");
+        bool red=false, tint=false, pic=false, hidden=false; int fa=-1, fb=-1;
+        for(int i=0;i<sh.size();++i){ const Shape& x=sh[i];
+          if(x.type==ShapeType::Path && x.fill.type==FillType::Solid && x.fill.color==QColor(255,0,0)){ const QRectF r=x.transform.mapRect(x.path.boundingRect()); if(r.toRect()==QRect(48,48,96,48)) red=true; if(r.top()>700) hidden=true; }
+          if(x.type==ShapeType::Group && x.children.size()==1){ const Shape& o=x.children[0]; tint = qAbs(o.fill.color.red()-128)<=1 && o.fill.color.blue()==255 && qAbs(o.stroke.width-4)<0.01 && (o.transform*x.transform).mapRect(o.path.boundingRect()).toRect()==QRect(133,267,53,53); }
+          if(x.fill.type==FillType::Bitmap && x.fill.image.width()==2) pic = qAbs(x.transform.map(x.fill.p1).x()-x.transform.map(x.fill.p0).x()-133.33)<0.1;
+          if(x.type==ShapeType::Text){ if(fa<0) fa=i; else fb=i; } }
+        check(red && tint && pic && !hidden, "IDML: colours, tints, groups, an embedded picture placed through its bounds; hidden layers left out");
+        const bool threaded = fa>=0 && fb>=0 && sh[fa].nextFrame==fb && sh[fb].nextFrame<0 && sh[fb].text.isEmpty();
+        bool bold=false; if(fa>=0) for(const TextRun& r: sh[fa].textRuns) if(r.font.bold() && r.color==QColor(255,0,0) && sh[fa].text.mid(r.start,r.len)=="bold end") bold=true;
+        check(threaded && fa>=0 && sh[fa].text.startsWith("Threaded words") && sh[fa].textAlign==1 && sh[fa].font.pixelSize()==16 && bold, "IDML: a styled story in its first frame, linked on to the frame it threads into");
+        check(fa>=0 && sh[fa].paraAligns==QVector<int>({1,2}) && sh[fa].text.endsWith("bold end\nSigned"), "IDML: paragraphs keep their own alignment");
+        { Shape j; j.type=ShapeType::Text; j.textFrame=true; j.rect=QRectF(0,0,200,200); j.text="one two three four five six seven eight nine ten\nend";
+          TextRun r; r.start=0; r.len=int(j.text.size()); r.font=QFont("DejaVu Sans"); r.font.setPixelSize(14); j.textRuns={r}; j.font=r.font;
+          j.paraAligns={3,2};
+          const QRectF all=j.localPath().boundingRect();
+          j.paraAligns={0,0}; const QRectF left=j.localPath().boundingRect();
+          check(all.right()>left.right()+0.5 && all.right()<=200.5, "Text: rich frames justify and right-align paragraph by paragraph"); }
+        if(fa>=0){ sh[fa].localPath(); check(sh[fa].overflowStart>0 && sh[fa].overflowStart<sh[fa].text.size(), "Text: a rich frame reports where its text overflows, for linked frames"); }
+        QMap<QString,QByteArray> bad=iz; bad.insert("Spreads/Spread_s.xml", QByteArray("<idPkg:Spread><Spread><Page GeometricBounds=\"x\"/><Rectangle ItemTransform=\"1 2\"/></Spread></idPkg:Spread>"));
+        importIdmlDocument(bad,QString()); importIdmlDocument(QMap<QString,QByteArray>(),QString());
+      }
       // Word: an inline picture in the text's flow and a shape with a text box placed against the page.
       const QString wns="xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\" "+ns;
       QMap<QString,QByteArray> wz;
