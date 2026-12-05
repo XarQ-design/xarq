@@ -13821,6 +13821,121 @@ if(xara::pdfVectorAvailable()){
       check(textures::decodeBasis(nullptr, 0).isEmpty() && textures::decodeCrn(reinterpret_cast<const uchar*>("Hx"), 2).isNull(), "Basis / Crunch: empty and cut-short files give nothing");
     }
 
+    // --- Game textures: Godot, XNA, TPL, TIM2, Doom, RenderWare ---
+    std::printf("[interop] Game textures\n");
+    {
+      auto le16=[](int v){ QByteArray b(2,'\0'); b[0]=char(v); b[1]=char(v>>8); return b; };
+      auto le32=[](quint32 v){ QByteArray b(4,'\0'); for(int i=0;i<4;++i) b[i]=char(v>>(8*i)); return b; };
+      auto be16=[](int v){ QByteArray b(2,'\0'); b[0]=char(v>>8); b[1]=char(v); return b; };
+      auto be32=[](quint32 v){ QByteArray b(4,'\0'); for(int i=0;i<4;++i) b[i]=char(v>>(24-8*i)); return b; };
+      auto u=[](const QByteArray& b){ return reinterpret_cast<const uchar*>(b.constData()); };
+      auto pad=[](QByteArray b, int n){ b.resize(n); return b; };
+      auto png=[](const QImage& img){ QByteArray b; QBuffer buf(&b); buf.open(QIODevice::WriteOnly); img.save(&buf,"PNG"); return b; };
+
+      // Godot 4: RGBA8 pixels; DXT1 blocks padded to 4×4 for a 3×3 picture; a PNG. Godot 3: a PNG behind its tag.
+      auto gst2=[&](int w,int h,quint32 dataFormat,int iw,int ih,quint32 fmt,const QByteArray& data){
+        return QByteArray("GST2")+le32(1)+le32(w)+le32(h)+le32(0)+le32(0xffffffff)+QByteArray(12,'\0')+le32(dataFormat)+le16(iw)+le16(ih)+le32(0)+le32(fmt)+data; };
+      const QImage g1=RasterExtra::decodeData(gst2(3,2,0,3,2,5,QByteArray::fromHex("ff000080""00ff00ff""0000ffff""102030ff""405060ff""708090c0")),"ctex");
+      check(g1.size()==QSize(3,2) && g1.pixel(0,0)==qRgba(255,0,0,128) && g1.pixel(2,1)==qRgba(0x70,0x80,0x90,0xc0), "Godot: a .ctex of RGBA8 pixels");
+      const QImage g2=RasterExtra::decodeData(gst2(3,3,0,4,4,17,QByteArray::fromHex("e7eee7615ef35f30")),"ctex");
+      check(g2.size()==QSize(3,3) && g2.pixel(0,0)==0xffc0a839, "Godot: DXT1 blocks cropped to the picture's own size");
+      QImage tiny(2,2,QImage::Format_ARGB32); tiny.fill(qRgba(10,200,30,255)); tiny.setPixel(1,1,qRgba(0,0,255,64));
+      const QByteArray tp=png(tiny);
+      const QImage g3=RasterExtra::decodeData(gst2(2,2,1,2,2,5,le32(tp.size()+4)+"PNG "+tp),"ctex");
+      const QImage g4=RasterExtra::decodeData(QByteArray("GDST")+le16(2)+le16(0)+le16(2)+le16(0)+le32(0)+le32(5|1u<<20)+le32(1)+le32(tp.size()+4)+"PNG "+tp,"stex");
+      check(g3.pixel(1,1)==qRgba(0,0,255,64) && g4.pixel(0,0)==qRgba(10,200,30,255) && g4.pixel(1,1)==qRgba(0,0,255,64), "Godot: PNG-packed .ctex (Godot 4) and .stex (Godot 3)");
+
+      // XNA: a Color Texture2D, plain, LZ4-packed (MonoGame) and LZX-packed (XNA's own; a stored block).
+      const QByteArray reader="Microsoft.Xna.Framework.Content.Texture2DReader, Microsoft.Xna.Framework.Graphics, Version=4.0.0.0, Culture=neutral, PublicKeyToken=842cf8be1de50553";
+      const QByteArray px4=QByteArray::fromHex("11223344""55667788""99aabbcc""ddeeff00");
+      auto v7=[](int v){ QByteArray b; do { b+=char((v&127)|(v>127?128:0)); v>>=7; } while(v); return b; };
+      const QByteArray xbody=QByteArray(1,'\1')+v7(reader.size())+reader+le32(0)+QByteArray(1,'\0')+QByteArray(1,'\1')+le32(0)+le32(2)+le32(2)+le32(1)+le32(16)+px4;
+      auto xnb=[&](int flags,const QByteArray& payload,int full){ QByteArray h=QByteArray("XNBw")+char(5)+char(flags); const int sz=10+(full?4:0)+payload.size();
+        return h+le32(sz)+(full?le32(full):QByteArray())+payload; };
+      const QImage x1=textures::decodeXnb(u(xnb(0,xbody,0)),xnb(0,xbody,0).size());
+      check(x1.size()==QSize(2,2) && x1.pixel(0,0)==qRgba(0x11,0x22,0x33,0x44) && x1.pixel(1,1)==qRgba(0xdd,0xee,0xff,0), "XNA: an .xnb Texture2D of Color pixels");
+      // LZ4: everything up to the first pixel as literals, the next 8 bytes copied from 4 back, then the last pixel.
+      const QByteArray rep=QByteArray::fromHex("01020304"); const QByteArray b4=xbody.left(xbody.size()-16)+rep+rep+rep+rep;
+      const int lit=b4.size()-12; QByteArray lz(1,char(0xf0|4)); { int r=lit-15; while(r>=255){ lz+=char(255); r-=255; } lz+=char(r); }
+      lz+=b4.left(lit)+le16(4)+char(0x40)+rep;
+      const QImage x2=textures::decodeXnb(u(xnb(0x40,lz,b4.size())),xnb(0x40,lz,b4.size()).size());
+      check(x2.size()==QSize(2,2) && x2.pixel(1,1)==qRgba(1,2,3,4), "XNA: an LZ4-compressed .xnb (MonoGame)");
+      { const quint32 L=quint32(xbody.size()); const quint32 bits=((3u<<24)|L)<<4;   // no x86 header, a stored block, its length; aligned
+        QByteArray chunk=le16(int(bits>>16))+le16(int(bits&0xffff))+le32(1)+le32(1)+le32(1)+xbody; if(L&1) chunk+=char(0);
+        const QByteArray lzx=be16(chunk.size())+chunk;
+        const QImage x3=textures::decodeXnb(u(xnb(0x80,lzx,xbody.size())),xnb(0x80,lzx,xbody.size()).size());
+        check(x3.size()==QSize(2,2) && x3.pixel(1,0)==qRgba(0x55,0x66,0x77,0x88), "XNA: an LZX-compressed .xnb (a stored block)"); }
+
+      // GameCube / Wii TPL: CI8 with an RGB5A3 palette, CMPR, RGBA8 — three images in one file.
+      QByteArray tpl=be32(0x0020AF30)+be32(3)+be32(12);
+      tpl+=be32(36)+be32(144)+be32(72)+be32(0)+be32(108)+be32(0);
+      auto ihdr=[&](int w,int h,int fmt,int off){ return pad(be16(h)+be16(w)+be32(fmt)+be32(off),36); };
+      tpl+=ihdr(8,4,9,160)+ihdr(8,8,14,192)+ihdr(4,4,6,224);
+      tpl+=be16(2)+QByteArray(2,'\0')+be32(2)+be32(156)+be16(0x8000|(31<<10))+be16((4<<12)|(15<<8));
+      QByteArray ci8; for(int i=0;i<32;++i) ci8+=char(i&1); tpl+=ci8;
+      tpl+=be16(0xF800)+be16(0x001F)+QByteArray(4,char(0x1B))+be16(0x001F)+be16(0xF800)+QByteArray(4,char(0xFF))+QByteArray(16,'\0');
+      QByteArray rgba8(64,'\0'); rgba8[10]=char(0x80); rgba8[11]=char(0x11); rgba8[42]=char(0x22); rgba8[43]=char(0x33); tpl+=rgba8;
+      const auto tv=textures::decodeTpl(u(tpl),tpl.size());
+      check(tv.size()==3 && tv[0].image.pixel(0,0)==qRgb(255,0,0) && tv[0].image.pixel(1,0)==qRgba(255,0,0,146), "TPL: CI8 with an RGB5A3 palette");
+      check(tv.size()==3 && tv[1].image.pixel(0,0)==qRgb(255,0,0) && tv[1].image.pixel(1,0)==qRgb(0,0,255) && tv[1].image.pixel(2,0)==qRgb(159,0,95) && qAlpha(tv[1].image.pixel(4,0))==0,
+            "TPL: CMPR's sub-blocks, the 3/8–5/8 blend and the transparent colour");
+      check(tv.size()==3 && tv[2].image.pixel(1,1)==qRgba(0x11,0x22,0x33,0x80), "TPL: RGBA8's two passes (AR, then GB)");
+
+      // TIM2: 8-bit indices with a swizzled (CSM1) 32-bit palette, and a 32-bit picture whose alpha 0x40 is half.
+      QByteArray tim=QByteArray("TIM2")+char(4)+char(0)+le16(2)+QByteArray(8,'\0');
+      tim+=le32(48+32+1024)+le32(1024)+le32(32)+le16(48)+le16(256)+char(0)+char(1)+char(3)+char(5)+le16(16)+le16(2)+QByteArray(24,'\0');
+      for(int i=0;i<32;++i) tim+=char(i);
+      for(int k=0;k<256;++k){ tim+=char(k); tim+=char(0); tim+=char(0); tim+=char(0x80); }
+      tim+=le32(52)+le32(0)+le32(4)+le16(48)+le16(0)+char(0)+char(1)+char(0)+char(3)+le16(1)+le16(1)+QByteArray(24,'\0')+QByteArray::fromHex("10203040");
+      const auto mv=textures::decodeTim2(u(tim),tim.size());
+      check(mv.size()==2 && qRed(mv[0].image.pixel(8,0))==16 && qRed(mv[0].image.pixel(0,1))==8 && qRed(mv[0].image.pixel(3,0))==3 && qAlpha(mv[0].image.pixel(3,0))==255,
+            "TIM2: an 8-bit picture's CSM1 palette unswizzled, alpha 0x80 opaque");
+      check(mv.size()==2 && mv[1].image.pixel(0,0)==qRgba(0x10,0x20,0x30,127), "TIM2: a 32-bit picture, the GS's alpha scaled");
+
+      // Doom: a PWAD with its own palette, a tall patch (a post's offset adding to the one before) and a flat.
+      QByteArray playpal; for(int i=0;i<256;++i){ playpal+=char(i); playpal+=char(255-i); playpal+=char(7); }
+      const QByteArray patch=le16(2)+le16(3)+le16(0)+le16(0)+le32(16)+le32(27)+QByteArray::fromHex("0101000500""0101000600""ff")+QByteArray::fromHex("00030007080900ff");
+      struct L { const char* n; QByteArray d; };
+      const QVector<L> lumps={{"PLAYPAL",playpal},{"DEMO1",QByteArray(20,'x')},{"TESTPAT",patch},{"F_START",{}},{"FLATA",QByteArray(4096,'\3')},{"F_END",{}}};
+      QByteArray wad="PWAD"+le32(lumps.size())+le32(0), dir;
+      for(const L& l : lumps){ dir+=le32(wad.size())+le32(l.d.size())+pad(QByteArray(l.n),8); wad+=l.d; }
+      { const QByteArray at=le32(wad.size()); wad.replace(8,4,at); } wad+=dir;
+      const auto dv=textures::decodeWad(u(wad),wad.size());
+      check(dv.size()==2 && dv[0].name=="TESTPAT" && dv[1].name=="FLATA", "Doom: a WAD's pictures and flats, by name, palette and demo lumps skipped");
+      check(dv.size()==2 && qAlpha(dv[0].image.pixel(0,0))==0 && dv[0].image.pixel(0,1)==qRgb(5,250,7) && dv[0].image.pixel(0,2)==qRgb(6,249,7) && dv[0].image.pixel(1,2)==qRgb(9,246,7)
+            && dv[1].image.size()==QSize(64,64) && dv[1].image.pixel(5,5)==qRgb(3,252,7), "Doom: posts, tall patches and the WAD's own PLAYPAL");
+      const QImage lump=RasterExtra::decodeData(patch,"lmp");
+      check(lump.size()==QSize(2,3) && lump.pixel(1,0)!=0, "Doom: a lump on its own, in Doom's palette");
+
+      // RenderWare: a D3D9 8888 texture and a D3D8 8-bit paletted one.
+      auto chunk=[&](quint32 type,const QByteArray& body){ return le32(type)+le32(body.size())+le32(0x1803FFFF)+body; };
+      auto native=[&](quint32 platform,const char* name,quint32 raster,quint32 d3d,int depth,const QByteArray& extra,const QByteArray& pixels){
+        const QByteArray st=le32(platform)+le32(0)+pad(QByteArray(name),32)+QByteArray(32,'\0')+le32(raster)+le32(d3d)+le16(2)+le16(1)+char(depth)+char(1)+char(4)+char(platform==9?1:0)
+                            +extra+le32(pixels.size())+pixels;
+        return chunk(0x15, chunk(1,st)+chunk(3,{})); };
+      QByteArray pal256(1024,'\0'); pal256[4]=char(0xAA); pal256[5]=char(0xBB); pal256[6]=char(0xCC); pal256[7]=char(0xFF);
+      const QByteArray txd=chunk(0x16, chunk(1,le16(2)+le16(0))+native(9,"brick",0x500,21,32,{},QByteArray::fromHex("302010ff60504080"))
+                                       +native(8,"pal",0x2500,0,8,pal256,QByteArray::fromHex("0001"))+chunk(3,{}));
+      const auto rv=textures::decodeTxd(u(txd),txd.size());
+      check(rv.size()==2 && rv[0].name=="brick" && rv[0].image.pixel(0,0)==qRgb(0x10,0x20,0x30) && rv[0].image.pixel(1,0)==qRgba(0x40,0x50,0x60,0x80)
+            && rv[1].name=="pal" && rv[1].image.pixel(1,0)==qRgb(0xAA,0xBB,0xCC), "RenderWare: a .txd's D3D9 and D3D8 textures, named");
+
+      // Importing a WAD lays its pictures out as named pictures in one group.
+      { QTemporaryDir td; Canvas tc; tc.newDocument(); QFile wf(td.path()+"/test.wad");
+        if(wf.open(QIODevice::WriteOnly)){ wf.write(wad); wf.close(); }
+        const bool ok=tc.dropImportByExtension(wf.fileName());
+        const Shape* g=tc.doc().shapes.isEmpty()?nullptr:&tc.doc().shapes.last();
+        check(ok && g && g->type==ShapeType::Group && g->children.size()==2 && g->children[0].name=="TESTPAT" && g->children[1].fill.pixelated, "Doom: importing a WAD gives one named picture per texture"); }
+
+      // Cut-short and scrambled copies give nothing or a picture, never a crash.
+      int survived=0;
+      for(const QByteArray& src : {gst2(3,2,0,3,2,5,QByteArray(24,'\x7f')), xnb(0x80,QByteArray(64,'\xff'),400), xnb(0,xbody,0), tpl, tim, wad, txd}){
+        for(int cut : {4, 11, 17, 40, 100, 300}) if(cut<src.size()){ const QByteArray c=src.left(cut); textures::decodeGameTextures(u(c),c.size(),"txd"); ++survived; }
+        QByteArray m=src; for(int i=12;i<m.size();i+=7) m[i]=char(m[i]^0x5a); textures::decodeGameTextures(u(m),m.size(),"lmp"); ++survived;
+      }
+      check(survived>20, "Game textures: cut-short and scrambled files are refused safely");
+    }
+
     // --- GPU textures ---
     std::printf("[interop] GPU textures\n");
     {

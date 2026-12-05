@@ -243,6 +243,48 @@ bool Canvas::importMpo(const QString& path){
     return true;
 }
 
+// A file of several game textures (a TPL, TIM2, Doom WAD or RenderWare dictionary): one named picture per texture,
+// laid out in rows about as wide as the set is tall. A single texture imports like any picture.
+bool Canvas::importTextureSet(const QString& path){
+    QFile f(path); if(!f.open(QIODevice::ReadOnly) || f.size() > (qint64(1) << 30)) return false;
+    const QByteArray data = f.readAll(); f.close();
+    QString note;
+    const QVector<textures::NamedImage> set = textures::decodeGameTextures(reinterpret_cast<const uchar*>(data.constData()), data.size(), QFileInfo(path).suffix(), &note);
+    if(set.size() <= 1){
+        if(set.isEmpty() && !note.isEmpty()){ emit statusMessage(QStringLiteral("This file holds %1, which XarQ doesn't read.").arg(note)); return false; }
+        return importImage(path);
+    }
+    const double gap = 16; double area = 0, widest = 0;
+    for(const textures::NamedImage& t : set){ area += (t.image.width() + gap) * (t.image.height() + gap); widest = qMax(widest, double(t.image.width())); }
+    const double rowW = qMax(widest, std::sqrt(area) * 1.2);
+    const bool pixelated = path.endsWith(QLatin1String(".wad"), Qt::CaseInsensitive);
+    Shape g; g.type = ShapeType::Group; g.name = QFileInfo(path).fileName();
+    double x = 0, y = 0, rowH = 0, right = 0;
+    for(const textures::NamedImage& t : set){
+        const double w = t.image.width(), h = t.image.height();
+        if(x > 0 && x + w > rowW){ x = 0; y += rowH + gap; rowH = 0; }
+        Shape s; s.type = ShapeType::Rect; s.rect = QRectF(0, 0, w, h); s.name = t.name;
+        s.fill.type = FillType::Bitmap; s.fill.image = t.image; s.fill.origImage = t.image; s.fill.tiled = false; s.fill.pixelated = pixelated;
+        s.fill.p0 = QPointF(0, h); s.fill.p1 = QPointF(w, h); s.fill.p2 = QPointF(0, 0);
+        s.stroke.enabled = false;
+        s.transform = QTransform::fromTranslate(x, y);
+        g.children.push_back(s);
+        x += w + gap; rowH = qMax(rowH, h); right = qMax(right, x - gap);
+    }
+    const QSizeF size(right, y + rowH);
+    if(m_doc.shapes.isEmpty()){                                        // an empty document takes the sheet's size
+        m_doc.pageSize = size; m_doc.pageCount = 1;
+        addShapes({g}, "Import textures");
+        zoomFit();
+    } else {
+        const double sc = qMin(1.0, qMin(m_doc.pageSize.width() * 0.9 / size.width(), m_doc.pageSize.height() * 0.9 / size.height()));
+        g.transform = QTransform::fromScale(sc, sc) * QTransform::fromTranslate((m_doc.pageSize.width() - size.width() * sc) / 2, (m_doc.pageSize.height() - size.height() * sc) / 2);
+        addShapes({g}, "Import textures");
+    }
+    emit statusMessage(QStringLiteral("Imported %1 textures from %2.").arg(set.size()).arg(QFileInfo(path).fileName()));
+    return true;
+}
+
 // An imported animation replaces the document: one frame (layer) per image, on a page the size of the
 // frames, placed 1:1. Pixel art keeps hard pixels when zoomed.
 void Canvas::adoptFrames(const QVector<QImage>& frames, const QVector<int>& delays, const QStringList& names, bool pixelated, const QString& undoLabel){

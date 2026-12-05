@@ -7833,6 +7833,13 @@ static QImage decodePcl(const u8* p, i64 n){
     return img;
 }
 
+// The picture a game texture file stands for: Doom's title picture, else the file's first.
+static QImage firstGameTexture(const u8* p, i64 n, const QString& ext){
+    const QVector<textures::NamedImage> v=textures::decodeGameTextures(p,n,ext);
+    for(const textures::NamedImage& t : v) if(t.name==QLatin1String("TITLEPIC")) return t.image;
+    return v.isEmpty()? QImage() : v.first().image;
+}
+
 QImage decodeData(const QByteArray& data, const QString& extHint){
     const u8* p=reinterpret_cast<const u8*>(data.constData());
     const i64 n=data.size();
@@ -7894,6 +7901,9 @@ QImage decodeData(const QByteArray& data, const QString& extHint){
     if(n>=74 && p[0]=='H' && p[1]=='x' && ((p[2]<<8)|p[3])>=74){ const QImage c=textures::decodeCrn(p,n); if(!c.isNull()) return c; }   // Crunch
     if(n>=77 && p[0]=='s' && p[1]=='B' && p[4]>=77){ const QVector<QImage> v=textures::decodeBasis(p,n); if(!v.isEmpty()) return v.first(); }   // Basis Universal
     if(n>=16 && rd32le(p)==0x5CA1AB13u) return textures::decodeAstcFile(p,n);                                                               // ARM .astc
+    if(n>=4 && (!memcmp(p,"GST2",4)||!memcmp(p,"GDST",4)||!memcmp(p,"TIM2",4)||!memcmp(p,"IWAD",4)||!memcmp(p,"PWAD",4)||rd32be(p)==0x0020AF30u)){
+        QImage r=firstGameTexture(p,n,extHint); if(!r.isNull()) return r; }                                                                // Godot, TIM2, Doom, TPL
+    if(n>=10 && !memcmp(p,"XNB",3) && (p[4]==4||p[4]==5)){ QImage r=textures::decodeXnb(p,n); if(!r.isNull()) return r; }                 // XNA / MonoGame
     if(rd32le(p)==0x03525650u || rd32le(p)==0x50565203u){ QImage r=decodePvr(p,n); if(!r.isNull()) return r; }                             // PowerVR v3
     if(n>=352 && (rd32le(p)==348||rd32be(p)==348) && (!memcmp(p+344,"n+1\0",4)||!memcmp(p+344,"ni1\0",4))) return decodeNifti(p,n); // NIfTI-1
     if(n>=8 && !memcmp(p,"NRRD",4)) return decodeNrrd(p,n);                                                                                // NRRD
@@ -7979,6 +7989,7 @@ QImage decodeData(const QByteArray& data, const QString& extHint){
     if(e=="astc") return textures::decodeAstcFile(p,n);
     if(e=="pvr") return decodePvr(p,n);
     if(e=="wal") return decodeWal(p,n);
+    if(e=="ctex"||e=="stex"||e=="xnb"||e=="tpl"||e=="tm2"||e=="wad"||e=="lmp"||e=="txd") return firstGameTexture(p,n,e);
     if(e=="nii") return decodeNifti(p,n);
     if(e=="nrrd") return decodeNrrd(p,n);
     if(e=="mha") return decodeMetaImage(p,n);
@@ -8024,6 +8035,7 @@ const QStringList& extensions(){
                                 "mag","pi","cpc","sham","dmp",
                                 "flc","fli","mki","maki","bbc","map","ql",
                                 "blp","vtf","ktx","ktx2","basis","crn","pkm","astc","pvr","wal",
+                                "ctex","stex","xnb","tpl","tm2","wad","lmp","txd",
                                 "nii","nrrd","mha","mgh","vtk",
                                 "cal","cals","ct1","mil",
                                 "avs","rgf","art","jng","cip","uil","brf","ubrl","isobrl","bie","jbg","jbig","pcd","pcds","hrz","g3","fax","afdesign","afphoto","afpub","aftemplate",

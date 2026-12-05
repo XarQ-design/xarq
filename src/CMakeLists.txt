@@ -110,6 +110,7 @@ add_executable(xarq
     aseimport.cpp
     gputex.cpp
     textures.cpp
+    gametex.cpp
     ansiart.cpp
     dwfimport.cpp
     drawingml.cpp
