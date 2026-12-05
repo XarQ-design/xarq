@@ -25,6 +25,7 @@
 #include <QScreen>
 #include "gputex.h"
 #include "textures.h"
+#include "dataprev.h"
 #include <QRegularExpression>
 #include "dialogchrome.h"
 #include <QProcessEnvironment>
@@ -571,11 +572,12 @@ int main(int argc, char** argv) {
             bool ok=img.convertToFormat(QImage::Format_ARGB32).save(out,"PNG");
             fprintf(stdout,"%dx%d via=%s saved=%d %s\n", img.width(), img.height(), qPrintable(via), ok?1:0, qPrintable(out));
             return ok?0:1; }
-        else if(a=="--gametex"&&i+2<argc){ // dev: every picture of a game texture file: --gametex <in> <outdir> → <outdir>/<base>__<index>_<name>.png
+        else if(a=="--gametex"&&i+2<argc){ // dev: every picture of a game texture file or .npz: --gametex <in> <outdir> → <outdir>/<base>__<index>_<name>.png
             const QString in=argv[++i], dir=argv[++i];
             QFile f(in); if(!f.open(QIODevice::ReadOnly)){ fprintf(stderr,"gametex: can't read %s\n", qPrintable(in)); return 1; }
             const QByteArray d=f.readAll(); QString note;
-            const auto v=xara::textures::decodeGameTextures(reinterpret_cast<const uchar*>(d.constData()), d.size(), QFileInfo(in).suffix(), &note);
+            const uchar* bytes=reinterpret_cast<const uchar*>(d.constData());
+            const auto v=in.endsWith(".npz",Qt::CaseInsensitive)? xara::dataprev::decodeNpz(bytes, d.size(), &note) : xara::textures::decodeGameTextures(bytes, d.size(), QFileInfo(in).suffix(), &note);
             const QString base=QFileInfo(in).completeBaseName();
             for(int k=0;k<v.size();++k){ QString nm=v[k].name; nm.replace(QRegularExpression("[^A-Za-z0-9_.-]"),"_");
                 v[k].image.convertToFormat(QImage::Format_ARGB32).save(QStringLiteral("%1/%2__%3_%4.png").arg(dir,base).arg(k,4,10,QChar('0')).arg(nm),"PNG"); }

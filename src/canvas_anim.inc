@@ -243,13 +243,15 @@ bool Canvas::importMpo(const QString& path){
     return true;
 }
 
-// A file of several game textures (a TPL, TIM2, Doom WAD or RenderWare dictionary): one named picture per texture,
-// laid out in rows about as wide as the set is tall. A single texture imports like any picture.
+// A file of several game textures (a TPL, TIM2, Doom WAD or RenderWare dictionary) or NumPy arrays (.npz): one named
+// picture per texture, laid out in rows about as wide as the set is tall. A single texture imports like any picture.
 bool Canvas::importTextureSet(const QString& path){
     QFile f(path); if(!f.open(QIODevice::ReadOnly) || f.size() > (qint64(1) << 30)) return false;
     const QByteArray data = f.readAll(); f.close();
     QString note;
-    const QVector<textures::NamedImage> set = textures::decodeGameTextures(reinterpret_cast<const uchar*>(data.constData()), data.size(), QFileInfo(path).suffix(), &note);
+    const uchar* bytes = reinterpret_cast<const uchar*>(data.constData());
+    const bool arrays = path.endsWith(QLatin1String(".npz"), Qt::CaseInsensitive);
+    const QVector<textures::NamedImage> set = arrays ? dataprev::decodeNpz(bytes, data.size(), &note) : textures::decodeGameTextures(bytes, data.size(), QFileInfo(path).suffix(), &note);
     if(set.size() <= 1){
         if(set.isEmpty() && !note.isEmpty()){ emit statusMessage(QStringLiteral("This file holds %1, which XarQ doesn't read.").arg(note)); return false; }
         return importImage(path);
@@ -257,7 +259,7 @@ bool Canvas::importTextureSet(const QString& path){
     const double gap = 16; double area = 0, widest = 0;
     for(const textures::NamedImage& t : set){ area += (t.image.width() + gap) * (t.image.height() + gap); widest = qMax(widest, double(t.image.width())); }
     const double rowW = qMax(widest, std::sqrt(area) * 1.2);
-    const bool pixelated = path.endsWith(QLatin1String(".wad"), Qt::CaseInsensitive);
+    const bool pixelated = arrays || path.endsWith(QLatin1String(".wad"), Qt::CaseInsensitive);
     Shape g; g.type = ShapeType::Group; g.name = QFileInfo(path).fileName();
     double x = 0, y = 0, rowH = 0, right = 0;
     for(const textures::NamedImage& t : set){

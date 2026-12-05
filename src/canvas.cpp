@@ -14,6 +14,7 @@
 #include "qr.h"
 #include "prepress.h"
 #include "textures.h"
+#include "dataprev.h"
 #include "icc.h"
 #include "raw.h"
 #include "rasterextra.h"
@@ -1687,7 +1688,7 @@ bool Canvas::dropImportByExtension(const QString& p){
     if(ends(".dwf"))  return importDwf(p);
     if(ends(".swf"))  return importSwf(p);
     if(ends(".basis")) return importBasis(p);
-    if(ends(".tpl")||ends(".tm2")||ends(".wad")||ends(".txd")) return importTextureSet(p);
+    if(ends(".tpl")||ends(".tm2")||ends(".wad")||ends(".txd")||ends(".npz")) return importTextureSet(p);
     if(ends(".step")||ends(".stp")||ends(".igs")||ends(".iges")) return importCad(p);
     if(ends(".idml")) return importIdml(p);
     if(ends(".pptx")||ends(".ppsx")||ends(".potx")||ends(".pptm")||ends(".ppsm")||ends(".potm")||

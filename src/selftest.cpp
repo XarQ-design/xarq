@@ -71,6 +71,7 @@
 #include "rasterextra.h"
 #include "gputex.h"
 #include "textures.h"
+#include "dataprev.h"
 #include "extcodecs.h"
 #include "extvector.h"
 #include "jxr.h"
@@ -13934,6 +13935,90 @@ if(xara::pdfVectorAvailable()){
         QByteArray m=src; for(int i=12;i<m.size();i+=7) m[i]=char(m[i]^0x5a); textures::decodeGameTextures(u(m),m.size(),"lmp"); ++survived;
       }
       check(survived>20, "Game textures: cut-short and scrambled files are refused safely");
+    }
+
+    // --- Data files as pictures: NumPy, SRTM, STL ---
+    std::printf("[interop] Data files as pictures\n");
+    {
+      auto le16=[](int v){ QByteArray b(2,'\0'); b[0]=char(v); b[1]=char(v>>8); return b; };
+      auto le32=[](quint32 v){ QByteArray b(4,'\0'); for(int i=0;i<4;++i) b[i]=char(v>>(8*i)); return b; };
+      auto u=[](const QByteArray& b){ return reinterpret_cast<const uchar*>(b.constData()); };
+      auto f32=[&](float f){ quint32 v; std::memcpy(&v,&f,4); return le32(v); };
+      auto npy=[&](const char* descr,const char* shape,bool fortran,const QByteArray& data){
+        QByteArray h=QByteArray("{'descr': '")+descr+"', 'fortran_order': "+(fortran?"True":"False")+", 'shape': "+shape+", }";
+        while((10+h.size()+1)%64) h+=' ';
+        h+='\n';
+        return QByteArray("\x93NUMPY\x01\x00",8)+le16(h.size())+h+data; };
+
+      const QImage n1=RasterExtra::decodeData(npy("|u1","(2, 3)",false,QByteArray::fromHex("000a14 1e2832")),"npy");
+      check(n1.size()==QSize(3,2) && n1.pixel(2,0)==qRgb(20,20,20) && n1.pixel(0,1)==qRgb(30,30,30), "NumPy: a 2D array of bytes is a grey picture, values kept");
+      QByteArray rgb; for(float v : {1.0f,0.0f,0.5f, 0.0f,1.0f,0.0f}) rgb+=f32(v);
+      const QImage n2=RasterExtra::decodeData(npy("<f4","(1, 2, 3)",false,rgb),"npy");
+      check(n2.size()==QSize(2,1) && n2.pixel(0,0)==qRgb(255,0,128) && n2.pixel(1,0)==qRgb(0,255,0), "NumPy: floats from 0 to 1 with three channels are RGB");
+      const QImage n3=RasterExtra::decodeData(npy(">i2","(2, 2)",true,QByteArray::fromHex("fc18 0000 03e8 07d0")),"npy");   // Fortran order: (0,0) (1,0) (0,1) (1,1)
+      check(n3.size()==QSize(2,2) && n3.pixel(0,0)==qRgb(0,0,0) && n3.pixel(0,1)==qRgb(85,85,85) && n3.pixel(1,0)==qRgb(170,170,170) && n3.pixel(1,1)==qRgb(255,255,255),
+            "NumPy: big-endian, Fortran-ordered integers are stretched from lowest to highest");
+      const QImage n4=RasterExtra::decodeData(npy("<f4","(1, 2)",false,f32(0.25f)+f32(std::nanf(""))),"npy");
+      check(n4.size()==QSize(2,1) && qAlpha(n4.pixel(1,0))==0 && n4.pixel(0,0)==qRgb(64,64,64), "NumPy: NaN is transparent");
+      QString why; const QByteArray v1=npy("<i4","(3,)",false,le32(1)+le32(2)+le32(3)); const QImage n5=dataprev::decodeNpy(u(v1),v1.size(),&why);
+      check(n5.isNull() && why.contains("fewer than two"), "NumPy: a one-dimensional array is refused with a reason");
+
+      // A .npz: one array stored, one deflated; a vector that isn't a picture is left out.
+      auto zip=[&](const QList<QPair<QByteArray,QByteArray>>& entries,const QList<bool>& deflate){
+        QByteArray body, dir;
+        for(int i=0;i<entries.size();++i){
+          const QByteArray& name=entries[i].first; const QByteArray& raw=entries[i].second;
+          QByteArray stored=raw; int method=0;
+          if(deflate[i]){ const QByteArray z=qCompress(raw,9); stored=z.mid(4+2, z.size()-4-2-4); method=8; }
+          const quint32 crc=quint32(crc32(0,u(raw),uInt(raw.size())));
+          const int off=body.size();
+          body+=le32(0x04034b50)+le16(20)+le16(0)+le16(method)+le32(0)+le32(crc)+le32(stored.size())+le32(raw.size())+le16(name.size())+le16(0)+name+stored;
+          dir+=le32(0x02014b50)+le16(20)+le16(20)+le16(0)+le16(method)+le32(0)+le32(crc)+le32(stored.size())+le32(raw.size())+le16(name.size())+le16(0)+le16(0)+le16(0)+le16(0)+le32(0)+le32(off)+name;
+        }
+        return body+dir+le32(0x06054b50)+le16(0)+le16(0)+le16(entries.size())+le16(entries.size())+le32(dir.size())+le32(body.size())+le16(0); };
+      const QByteArray npz=zip({{"gray.npy",npy("|u1","(2, 2)",false,QByteArray::fromHex("00406080"))},{"vec.npy",npy("<i4","(2,)",false,le32(1)+le32(2))},
+                                {"mask.npy",npy("|b1","(1, 3)",false,QByteArray::fromHex("010001"))}},{false,false,true});
+      const auto zv=dataprev::decodeNpz(u(npz),npz.size());
+      check(zv.size()==2 && zv[0].name=="gray" && zv[0].image.pixel(1,1)==qRgb(128,128,128) && zv[1].name=="mask" && zv[1].image.pixel(0,0)==qRgb(255,255,255) && zv[1].image.pixel(1,0)==qRgb(0,0,0),
+            "NumPy: a .npz gives each array that makes a picture, by name, stored or deflated");
+      { QTemporaryDir td; Canvas tc; tc.newDocument(); QFile zf(td.path()+"/arrays.npz");
+        if(zf.open(QIODevice::WriteOnly)){ zf.write(npz); zf.close(); }
+        const bool ok=tc.dropImportByExtension(zf.fileName());
+        const Shape* g=tc.doc().shapes.isEmpty()?nullptr:&tc.doc().shapes.last();
+        check(ok && g && g->type==ShapeType::Group && g->children.size()==2 && g->children[1].name=="mask" && g->children[1].fill.pixelated, "NumPy: importing a .npz gives one named, unsmoothed picture per array"); }
+
+      // SRTM: a 3×3 tile with a void and a lake.
+      QByteArray hgt; for(int v : {-32768,0,500, 800,1200,900, 300,200,100}){ hgt+=char(v>>8); hgt+=char(v); }
+      const QImage h1=RasterExtra::decodeData(hgt,"hgt");
+      check(h1.size()==QSize(3,3) && qAlpha(h1.pixel(0,0))==0 && h1.pixel(1,0)==qRgb(86,140,190) && qAlpha(h1.pixel(1,1))==255 && h1.pixel(1,1)!=h1.pixel(2,2),
+            "SRTM: a .hgt tile is shaded relief, voids transparent and sea level as water");
+      check(!dataprev::looksLikeHgt(20) && dataprev::looksLikeHgt(1201LL*1201*2) && dataprev::looksLikeHgt(3601LL*3601*2), "SRTM: a tile's side comes from its file size");
+
+      // STL: a binary tetrahedron whose header starts "solid" (as many do), and the same in ASCII.
+      const float tv[4][3]={{0,0,0},{10,0,0},{0,10,0},{0,0,10}};
+      const int faces[4][3]={{0,2,1},{0,1,3},{0,3,2},{1,2,3}};
+      QByteArray bin=QByteArray("solid tetra").leftJustified(80,' ')+le32(4), ascii="solid tetra\n";
+      for(const auto& f : faces){
+        bin+=f32(0)+f32(0)+f32(0); ascii+="  facet normal 0 0 0\n    outer loop\n";
+        for(int k : f){ for(float c : tv[k]) bin+=f32(c); ascii+="      vertex "+QByteArray::number(tv[k][0])+" "+QByteArray::number(tv[k][1])+" "+QByteArray::number(tv[k][2])+"\n"; }
+        bin+=le16(0); ascii+="    endloop\n  endfacet\n";
+      }
+      ascii+="endsolid tetra\n";
+      const QImage s1=RasterExtra::decodeData(bin,"stl"), s2=RasterExtra::decodeData(ascii,"stl");
+      auto solid=[](const QImage& i){ if(i.isNull()) return false; int on=0; for(int y=0;y<i.height();y+=4) for(int x=0;x<i.width();x+=4) on+=qAlpha(i.pixel(x,y))>0; return on>20 && qAlpha(i.pixel(0,0))==0; };
+      check(dataprev::looksLikeStl(u(bin),bin.size()) && solid(s1) && qMax(s1.width(),s1.height())==1024, "STL: a binary mesh is drawn shaded on a clear ground, even with a \"solid\" header");
+      check(solid(s2) && s2.size()==s1.size() && s2.pixel(s2.width()/2,s2.height()/2)==s1.pixel(s1.width()/2,s1.height()/2), "STL: the same mesh in ASCII draws the same");
+      check(!dataprev::looksLikeStl(u(QByteArray("solid colours are nice, said nobody")),35), "STL: text that only starts with \"solid\" isn't taken for a mesh");
+
+      // Cut-short and scrambled copies give nothing or a picture, never a crash.
+      int survived=0;
+      for(const QByteArray& src : {npy("<f8","(2, 2, 3)",false,QByteArray(96,'\x40')), npz, bin, ascii}){
+        for(int cut : {4, 9, 30, 70, 90, 150}) if(cut<src.size()){ const QByteArray c=src.left(cut);
+          dataprev::decodeNpy(u(c),c.size()); dataprev::decodeNpz(u(c),c.size()); dataprev::renderStl(u(c),c.size(),64); ++survived; }
+        QByteArray m=src; for(int i=8;i<m.size();i+=5) m[i]=char(m[i]^0x5a);
+        dataprev::decodeNpy(u(m),m.size()); dataprev::decodeNpz(u(m),m.size()); dataprev::renderStl(u(m),m.size(),64); ++survived;
+      }
+      check(survived>20, "Data files: cut-short and scrambled files are refused safely");
     }
 
     // --- GPU textures ---

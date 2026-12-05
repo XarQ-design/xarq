@@ -6,6 +6,7 @@
 #include "affvector.h"
 #include "gputex.h"
 #include "textures.h"
+#include "dataprev.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QPainter>
@@ -7844,6 +7845,12 @@ QImage decodeData(const QByteArray& data, const QString& extHint){
     const u8* p=reinterpret_cast<const u8*>(data.constData());
     const i64 n=data.size();
     if(n<8) return {};
+    {   // Data files with no magic of their own (an elevation tile is bare heights), or whose ZIP magic is generic.
+        const QString x=extHint.toLower();
+        if(x=="hgt" && dataprev::looksLikeHgt(n)) return dataprev::decodeHgt(p,n);                                                   // SRTM tile
+        if(x=="npz"){ const auto v=dataprev::decodeNpz(p,n); if(!v.isEmpty()) return v.first().image; }                              // NumPy .npz
+        if(x=="stl" && dataprev::looksLikeStl(p,n)) return dataprev::renderStl(p,n);                                                  // STL mesh
+    }
     // Magic-byte dispatch first (robust to wrong extensions).
     if(!memcmp(p,"qoif",4))                                   return decodeQOI(p,n);
     if(p[0]==0x0A && p[1]<=5 && p[2]<=1)                      { QImage r=decodePCX(p,n); if(!r.isNull()) return r; }
@@ -7903,6 +7910,7 @@ QImage decodeData(const QByteArray& data, const QString& extHint){
     if(n>=16 && rd32le(p)==0x5CA1AB13u) return textures::decodeAstcFile(p,n);                                                               // ARM .astc
     if(n>=4 && (!memcmp(p,"GST2",4)||!memcmp(p,"GDST",4)||!memcmp(p,"TIM2",4)||!memcmp(p,"IWAD",4)||!memcmp(p,"PWAD",4)||rd32be(p)==0x0020AF30u)){
         QImage r=firstGameTexture(p,n,extHint); if(!r.isNull()) return r; }                                                                // Godot, TIM2, Doom, TPL
+    if(n>=10 && !memcmp(p,"\x93NUMPY",6)){ QImage r=dataprev::decodeNpy(p,n); if(!r.isNull()) return r; }                               // NumPy .npy
     if(n>=10 && !memcmp(p,"XNB",3) && (p[4]==4||p[4]==5)){ QImage r=textures::decodeXnb(p,n); if(!r.isNull()) return r; }                 // XNA / MonoGame
     if(rd32le(p)==0x03525650u || rd32le(p)==0x50565203u){ QImage r=decodePvr(p,n); if(!r.isNull()) return r; }                             // PowerVR v3
     if(n>=352 && (rd32le(p)==348||rd32be(p)==348) && (!memcmp(p+344,"n+1\0",4)||!memcmp(p+344,"ni1\0",4))) return decodeNifti(p,n); // NIfTI-1
@@ -8036,6 +8044,7 @@ const QStringList& extensions(){
                                 "flc","fli","mki","maki","bbc","map","ql",
                                 "blp","vtf","ktx","ktx2","basis","crn","pkm","astc","pvr","wal",
                                 "ctex","stex","xnb","tpl","tm2","wad","lmp","txd",
+                                "npy","npz","hgt","stl",
                                 "nii","nrrd","mha","mgh","vtk",
                                 "cal","cals","ct1","mil",
                                 "avs","rgf","art","jng","cip","uil","brf","ubrl","isobrl","bie","jbg","jbig","pcd","pcds","hrz","g3","fax","afdesign","afphoto","afpub","aftemplate",
