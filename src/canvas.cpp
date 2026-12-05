@@ -1721,6 +1721,8 @@ bool Canvas::dropImportByExtension(const QString& p){
     if(ends(".tgs"))  return importTgs(p);
     if(ends(".topojson")) return importTopoJson(p);
     if(ends(".vml"))  return importVml(p);
+    if(ends(".xaml")) return importXaml(p);
+    if(ends(".sif")||ends(".sifz")) return importSynfig(p);
     if(ends(".xps")||ends(".oxps")) return importXps(p);
     if(ends(".sla")||ends(".scd")) return importScribus(p);
     if(ends(".afdesign")||ends(".afphoto")||ends(".afpub")||ends(".aftemplate")||ends(".afpackage")||ends(".af"))

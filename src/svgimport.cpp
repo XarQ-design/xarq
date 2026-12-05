@@ -395,6 +395,7 @@ void styleShape(Shape& s, const Ctx& c) {
 struct SvgStop { double off; QColor col; };
 struct SvgGrad {
     bool radial=false, conical=false, userSpace=false, hasGT=false;
+    QGradient::Spread spread=QGradient::PadSpread;     // spreadMethod: pad / repeat / reflect
     double x1=0,y1=0,x2=1,y2=0;              // linear (objectBoundingBox defaults)
     double cx=0.5,cy=0.5,rr=0.5;             // radial
     QTransform gt; QString href;
@@ -410,6 +411,7 @@ void resolveGradient(Shape& s, const QString& id, const QHash<QString,SvgGrad>& 
     if (stops.size() < 2) { if(stops.size()==1){ s.fill.type=FillType::Solid; s.fill.color=stops[0].col; } return; }
     std::sort(stops.begin(), stops.end(), [](const SvgStop&a,const SvgStop&b){ return a.off<b.off; });
     s.fill.stops.clear();
+    s.fill.spread = g.spread;
     for (const SvgStop& st : stops) s.fill.stops.push_back({ qBound(0.0,st.off,1.0), st.col });
     const QRectF bb = s.localBounds();
     if (!g.userSpace && (!bb.isValid() || bb.width()<1e-6 || bb.height()<1e-6)) return;   // objectBBox needs a real bbox; keep the solid fallback
@@ -550,6 +552,7 @@ QVector<Shape> parseSvg(const QByteArray& xml, QString* error, const QString& ba
                 if (!href.isEmpty()) g.href = href.startsWith('#')? href.mid(1) : href;
                 g.x1=GC("x1",0); g.y1=GC("y1",0); g.x2=GC("x2",1); g.y2=GC("y2",0);
                 g.cx=GC("cx",0.5); g.cy=GC("cy",0.5); g.rr=GC("r",0.5);
+                { const QString sm=a.value("spreadMethod").toString(); if(sm==QLatin1String("repeat")) g.spread=QGradient::RepeatSpread; else if(sm==QLatin1String("reflect")) g.spread=QGradient::ReflectSpread; }
                 curGradId = a.value("id").toString(); if(!curGradId.isEmpty()) grads.insert(curGradId, g);
                 stk.push_back(c); idstk.push_back(Frame{}); continue;
             }

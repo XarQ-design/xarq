@@ -1161,6 +1161,20 @@ bool Canvas::importVml(const QString& path){
                             QStringLiteral("Imported VML drawing"), QStringLiteral("native"))) return true;
     emit statusMessage("No importable content found in the VML file."); return false;
 }
+bool Canvas::importSynfig(const QString& path){
+    QFile f(path); if(!f.open(QIODevice::ReadOnly)) return false; const QByteArray data=f.readAll(); f.close();
+    const QString svg=xara::synfigToSvg(data, QFileInfo(path).absolutePath());
+    if(!svg.isEmpty() && importVectorSvgPages(QStringList{svg}, QStringLiteral("Import Synfig"),
+                            QStringLiteral("Imported Synfig animation (first frame)"), QStringLiteral("native"))) return true;
+    emit statusMessage("No drawable layers found in the Synfig file."); return false;
+}
+bool Canvas::importXaml(const QString& path){
+    QFile f(path); if(!f.open(QIODevice::ReadOnly)) return false; const QByteArray data=f.readAll(); f.close();
+    const QString svg=xara::xamlToSvg(data);
+    if(!svg.isEmpty() && importVectorSvgPages(QStringList{svg}, QStringLiteral("Import XAML"),
+                            QStringLiteral("Imported XAML drawing"), QStringLiteral("native"))) return true;
+    emit statusMessage("No vector shapes or drawings found in the XAML file."); return false;
+}
 bool Canvas::importXps(const QString& path){
     QFile f(path); if(!f.open(QIODevice::ReadOnly)) return false; const QByteArray data=f.readAll(); f.close();
     const QStringList pages=xara::xpsToSvgPages(data);   // every FixedPage, in reading order (DWFx sheets too)

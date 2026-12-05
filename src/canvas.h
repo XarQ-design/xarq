@@ -396,6 +396,8 @@ public:
     bool importSketch(const QString& path);                          // Sketch (.sketch) first page → editable shapes (native)
     bool importTgs(const QString& path);                             // Telegram sticker (.tgs, gzipped Lottie) → static editable shapes (native)
     bool importTopoJson(const QString& path);                        // TopoJSON → editable vector paths (native)
+    bool importSynfig(const QString& path);                          // Synfig Studio .sif/.sifz, the first frame
+    bool importXaml(const QString& path);                            // XAML vector art (WPF / Silverlight shapes and drawings)
     bool importVml(const QString& path);                             // VML (.vml legacy MS vector markup) → editable shapes (native)
     bool importXps(const QString& path);                             // XPS / OpenXPS (.xps/.oxps) first page → editable shapes (native)
     bool importScribus(const QString& path);                         // Scribus (.sla/.scd) → editable shapes (native)

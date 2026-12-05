@@ -20,6 +20,8 @@ QString sketchToSvg   (const uint8_t* p, int64_t n);    // Sketch (.sketch ZIP+J
 QString tgsToSvg      (const uint8_t* p, int64_t n);    // Telegram sticker (gzipped Lottie)
 QString topojsonToSvg (const uint8_t* p, int64_t n);    // TopoJSON (topology-encoded GeoJSON)
 QString vmlToSvg      (const uint8_t* p, int64_t n);    // VML (legacy MS vector markup)
+QString xamlToSvg     (const uint8_t* p, int64_t n);    // XAML vector art (WPF / Silverlight / UWP / Avalonia shapes and drawings)
+QString synfigToSvg   (const uint8_t* p, int64_t n, const QString& baseDir = QString());   // Synfig .sif/.sifz, first frame; images relative to baseDir
 QString xpsToSvg      (const uint8_t* p, int64_t n);    // XPS / OpenXPS (OPC FixedPage): the first page
 QStringList xpsToSvgPages(const uint8_t* p, int64_t n);  // every page, in the documents' reading order (DWFx sheets too)
 QString scribusToSvg  (const uint8_t* p, int64_t n);    // Scribus (.sla/.scd DTP)
@@ -37,6 +39,8 @@ inline QString sketchToSvg   (const QByteArray& b){ return sketchToSvg   (reinte
 inline QString tgsToSvg      (const QByteArray& b){ return tgsToSvg      (reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size()); }
 inline QString topojsonToSvg (const QByteArray& b){ return topojsonToSvg (reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size()); }
 inline QString vmlToSvg      (const QByteArray& b){ return vmlToSvg      (reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size()); }
+inline QString xamlToSvg     (const QByteArray& b){ return xamlToSvg     (reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size()); }
+inline QString synfigToSvg   (const QByteArray& b, const QString& baseDir = QString()){ return synfigToSvg(reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size(), baseDir); }
 inline QString xpsToSvg      (const QByteArray& b){ return xpsToSvg      (reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size()); }
 inline QStringList xpsToSvgPages(const QByteArray& b){ return xpsToSvgPages(reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size()); }
 inline QString scribusToSvg  (const QByteArray& b){ return scribusToSvg  (reinterpret_cast<const uint8_t*>(b.constData()), (int64_t)b.size()); }

@@ -9971,6 +9971,63 @@ check(RasterExtra::decodeData(QByteArray("P7 332\n4 4 255\n")+QByteArray(3,'\0')
     // Garbage / non-XML -> empty.
     QByteArray junk = "not xml at all really";
     check(xara::vmlToSvg((const uint8_t*)junk.constData(),(qint64)junk.size()).isEmpty(), "vml: garbage -> empty");
+    { // XAML: a WPF canvas of shapes (resource brush, Canvas.Left/Top, a stretched path, inside strokes) and a drawing image
+      const QByteArray xc =
+        "<Canvas xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" Width=\"200\" Height=\"100\">"
+        "<Canvas.Resources><SolidColorBrush x:Key=\"Green\" Color=\"#FF00FF00\"/></Canvas.Resources>"
+        "<Rectangle Canvas.Left=\"10\" Canvas.Top=\"20\" Width=\"40\" Height=\"30\" Fill=\"{StaticResource Green}\"/>"
+        "<Ellipse Canvas.Left=\"60\" Canvas.Top=\"20\" Width=\"40\" Height=\"40\" Fill=\"#80FF0000\" Stroke=\"Blue\" StrokeThickness=\"4\"/>"
+        "<Path Canvas.Left=\"120\" Canvas.Top=\"10\" Width=\"50\" Height=\"50\" Stretch=\"Uniform\" Fill=\"Black\" Data=\"F1 M0,0L10,0 10,20 0,20Z\"/>"
+        "<Path Stroke=\"Black\"><Path.Data><PathGeometry><PathFigure StartPoint=\"0,90\"><LineSegment Point=\"100,90\"/><ArcSegment Size=\"10,10\" Point=\"120,90\" SweepDirection=\"Clockwise\"/></PathFigure></PathGeometry></Path.Data></Path>"
+        "<TextBlock Canvas.Left=\"5\" Canvas.Top=\"70\" FontSize=\"10\" Text=\"Hi\"/></Canvas>";
+      const QString xs = xara::xamlToSvg(xc);
+      const QVector<Shape> xsh = parseSvg(xs.toUtf8());
+      QVector<Shape> flatX; std::function<void(const QVector<Shape>&, const QTransform&)> fx=[&](const QVector<Shape>& v, const QTransform& t){ for(const Shape& k: v){ if(k.type==ShapeType::Group) fx(k.children, k.transform*t); else { Shape c=k; c.transform=k.transform*t; flatX<<c; } } };
+      fx(xsh, QTransform());
+      bool rect=false, ell=false, stretched=false, arc=false, text=false;
+      for(const Shape& k: flatX){ const QRectF b=k.transform.mapRect(k.localPath().boundingRect());
+        if(k.fill.type==FillType::Solid && k.fill.color==QColor(0,255,0) && qAbs(b.left()-10)<0.6 && qAbs(b.top()-20)<0.6 && qAbs(b.width()-40)<0.6) rect=true;
+        if(k.stroke.enabled && k.stroke.color==QColor(0,0,255) && qAbs(b.width()-36)<1 && qAbs(k.opacity*k.fill.color.alphaF()-0.5)<0.03) ell=true;      // stroke drawn inside the 40 box
+        if(k.fill.type==FillType::Solid && k.fill.color==QColor(0,0,0) && qAbs(b.height()-50)<0.6 && qAbs(b.width()-25)<0.6 && qAbs(b.left()-132.5)<0.6) stretched=true;
+        if(k.stroke.enabled && k.fill.type==FillType::None && b.width()>119 && b.top()<81 && b.top()>79) arc=true;   // the clockwise arc bulges up to y=80
+        if(k.type==ShapeType::Text && k.text.contains("Hi")) text=true; }
+      check(rect && ell && stretched && arc && text, "xaml: canvas shapes, resource brushes, a stretched path, a clockwise arc and text");
+      const QByteArray xd =
+        "<DrawingImage x:Key=\"Icon\"><DrawingImage.Drawing><DrawingGroup ClipGeometry=\"M0,0 V40 H40 V0 Z\"><DrawingGroup.Transform><TranslateTransform X=\"10\" Y=\"0\"/></DrawingGroup.Transform>"
+        "<GeometryDrawing Brush=\"#FFFF8000\" Geometry=\"M0,0 H20 V20 H0 Z\"><GeometryDrawing.Pen><Pen Brush=\"Black\" Thickness=\"2\"/></GeometryDrawing.Pen></GeometryDrawing>"
+        "</DrawingGroup></DrawingImage.Drawing></DrawingImage>";
+      const QString ds = xara::xamlToSvg(xd);
+      flatX.clear(); fx(parseSvg(ds.toUtf8()), QTransform());
+      bool orange=false; for(const Shape& k: flatX) if(k.fill.color==QColor(255,128,0) && k.stroke.enabled && qAbs(k.stroke.width-2)<0.01) orange=true;
+      check(!ds.isEmpty() && orange && ds.contains("clip-path"), "xaml: a namespace-less drawing image with its group's transform, clip, brush and pen");
+      check(xara::xamlToSvg(QByteArray("<Canvas><Path Data=\"q\"/></Canvas>")).isEmpty() && xara::xamlToSvg(QByteArray("junk")).isEmpty(), "xaml: nothing to draw gives nothing");
+      // Synfig: a 100x100 canvas over -1..1 units (y up) with a circle, an inverted-free region, a grouped
+      // rectangle moved by its group's transformation, an outline, and a black-to-white gradient blended in linear light.
+      auto sv=[](const char* x, const char* y){ return QString("<vector><x>%1</x><y>%2</y></vector>").arg(x, y); };
+      auto sc=[](const char* r, const char* g, const char* b){ return QString("<color><r>%1</r><g>%2</g><b>%3</b><a>1</a></color>").arg(r, g, b); };
+      auto bp=[&](const char* x, const char* y){ return QString("<entry><composite type=\"bline_point\"><point>%1</point><width><real value=\"1\"/></width><t1>%2</t1><t2>%2</t2></composite></entry>").arg(sv(x, y), sv("0", "0")); };
+      QString sif = "<canvas version=\"1.0\" width=\"100\" height=\"100\" view-box=\"-1 1 1 -1\">";
+      sif += "<layer type=\"linear_gradient\"><param name=\"p1\">"+sv("-1","0")+"</param><param name=\"p2\">"+sv("1","0")+"</param><param name=\"gradient\"><gradient><color pos=\"0\"><r>0</r><g>0</g><b>0</b><a>1</a></color><color pos=\"1\"><r>1</r><g>1</g><b>1</b><a>1</a></color></gradient></param></layer>";
+      sif += "<layer type=\"circle\"><param name=\"color\">"+sc("1","0","0")+"</param><param name=\"origin\">"+sv("0.5","0.5")+"</param><param name=\"radius\"><real value=\"0.2\"/></param></layer>";
+      sif += "<layer type=\"region\"><param name=\"color\">"+sc("0","1","0")+"</param><param name=\"bline\"><bline type=\"bline_point\" loop=\"true\">"+bp("-0.8","-0.8")+bp("-0.4","-0.8")+bp("-0.6","-0.4")+"</bline></param></layer>";
+      sif += "<layer type=\"group\"><param name=\"origin\">"+sv("0","0")+"</param><param name=\"transformation\"><composite type=\"transformation\"><offset>"+sv("0.5","-0.5")+"</offset><angle><angle value=\"0\"/></angle><skew_angle><angle value=\"0\"/></skew_angle><scale>"+sv("1","1")+"</scale></composite></param>"
+             "<param name=\"canvas\"><canvas><layer type=\"rectangle\"><param name=\"color\">"+sc("0","0","1")+"</param><param name=\"point1\">"+sv("-0.1","-0.1")+"</param><param name=\"point2\">"+sv("0.1","0.1")+"</param></layer></canvas></param></layer>";
+      sif += "<layer type=\"outline\"><param name=\"color\">"+sc("1","1","0")+"</param><param name=\"width\"><real value=\"0.04\"/></param><param name=\"bline\"><bline type=\"bline_point\" loop=\"false\">"+bp("-1","0")+bp("1","0")+"</bline></param></layer>";
+      sif += "</canvas>";
+      const QString ssvg = xara::synfigToSvg(sif.toUtf8());
+      flatX.clear(); fx(parseSvg(ssvg.toUtf8()), QTransform());
+      bool circ=false, reg=false, grp=false, line=false, grad=false;
+      for(const Shape& k: flatX){ const QRectF b=k.transform.mapRect(k.localPath().boundingRect());
+        if(k.fill.color==QColor(255,0,0) && qAbs(b.center().x()-75)<0.6 && qAbs(b.center().y()-25)<0.6 && qAbs(b.width()-20)<0.6) circ=true;      // y up: +0.5 is the upper half
+        if(k.fill.color==QColor(0,255,0) && qAbs(b.bottom()-90)<0.6 && qAbs(b.left()-10)<1) reg=true;
+        if(k.fill.color==QColor(0,0,255) && qAbs(b.center().x()-75)<0.6 && qAbs(b.center().y()-75)<0.6 && qAbs(b.width()-10)<0.6) grp=true;
+        if(k.stroke.enabled && k.stroke.color==QColor(255,255,0) && qAbs(k.stroke.width-2)<0.05) line=true;   // 0.04 units at 50 px a unit
+        if(k.fill.type==FillType::Linear && k.fill.stops.size()>8){ for(const GradStop& g: k.fill.stops) if(qAbs(g.pos-0.5)<1e-6) grad = qAbs(g.color.red()-186)<=1; } }
+      check(circ && reg && grp && line && grad, "synfig: units to pixels with y up, regions, groups, outline widths and linear-light gradients");
+      check(xara::synfigToSvg(QByteArray("<canvas><layer type=\"mandelbrot\"/></canvas>")).isEmpty() && xara::synfigToSvg(QByteArray("\x1f\x8b junk")).isEmpty(), "synfig: nothing drawable gives nothing");
+      for(int cut=0; cut<sif.size(); cut+=41) xara::synfigToSvg(sif.left(cut).toUtf8());
+      for(int cut=0; cut<xc.size(); cut+=37) xara::xamlToSvg(xc.left(cut));
+    }
 
     // Hostile fillcolor cannot break out of the attribute; falls back to default fill.
     QByteArray hv = "<xml><rect left='0' top='0' width='5' height='5' fillcolor=\"red' onload=x\"/></xml>";

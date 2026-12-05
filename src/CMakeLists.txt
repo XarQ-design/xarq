@@ -114,6 +114,8 @@ add_executable(xarq
     dwfimport.cpp
     drawingml.cpp
     idml.cpp
+    xaml.cpp
+    synfig.cpp
     swfimport.cpp
     cadimport.cpp
     basis.cpp
