@@ -7,7 +7,7 @@ name: Haiku repository
 # and then get XarQ and its updates through HaikuDepot.
 #
 # The .hpkg files are built on Haiku and attached by hand, which fires no event,
-# so this also runs daily and can be run from the Actions tab.
+# so this also runs on every push to main and can be run from the Actions tab.
 #
 # Secrets: HAIKU_REPO_SSH_KEY (private key allowed to write the repository
 # folder), HAIKU_REPO_KNOWN_HOSTS (the server's line from ssh-keyscan), and
@@ -16,8 +16,8 @@ name: Haiku repository
 on:
   release:
     types: [published, edited]
-  schedule:
-    - cron: '17 4 * * *'
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
